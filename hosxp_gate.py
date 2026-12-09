@@ -48,16 +48,20 @@ button{margin-top:16px;width:100%;padding:10px;border:0;border-radius:8px;backgr
 </form></body></html>"""
 
 
-def init(app, *, fetch_one, from_lan, secret_key, cookie_name, title, enabled=True, bypass=None):
+def init(app, *, fetch_one, from_lan, secret_key, cookie_name, title, enabled=True, bypass=None, events=None,
+         client_ip=None):
     """ผูก /login /logout และตั้งค่า session · fetch_one(sql, args) -> dict · from_lan() -> bool
-    bypass() -> bool = คำขอภายในที่ผ่านได้โดยไม่ login (เช่น chromium ที่แอปเปิดเองตอนส่งออกไฟล์)"""
+    bypass() -> bool = คำขอภายในที่ผ่านได้โดยไม่ login (เช่น chromium ที่แอปเปิดเองตอนส่งออกไฟล์)
+    events(kind, user, ip) = แจ้งผล login ("ok" / "fail") ให้ระบบแจ้งเตือน (login_notify)
+    client_ip() -> IP ผู้ใช้จริงหลัง proxy (ไม่ส่ง = REMOTE_ADDR ซึ่งหลัง Apache คือ 127.0.0.1 ของทุกคน)"""
     if secret_key:
         app.secret_key = secret_key
     app.config.update(SESSION_COOKIE_NAME=cookie_name, SESSION_COOKIE_HTTPONLY=True,
                       SESSION_COOKIE_SAMESITE="Lax",
                       PERMANENT_SESSION_LIFETIME=timedelta(hours=SESSION_HOURS))
     app.extensions["hosxp_gate"] = {"fetch_one": fetch_one, "from_lan": from_lan, "enabled": enabled,
-                                    "ready": bool(secret_key), "title": title, "bypass": bypass}
+                                    "ready": bool(secret_key), "title": title, "bypass": bypass,
+                                    "events": events, "client_ip": client_ip}
     app.add_url_rule("/login", "hosxp_login", _login, methods=["GET", "POST"])
     app.add_url_rule("/logout", "hosxp_logout", _logout, methods=["POST"])
     app.jinja_env.globals.update(hosxp_user=current_user, hosxp_csrf=_csrf)
@@ -71,6 +75,14 @@ def current_user():
     """ชื่อผู้ใช้ HOSxP ที่ login อยู่ (None = ยังไม่ login)"""
     exp = session.get("hx_exp", 0)
     return session.get("hx_user") if exp > time.time() else None
+
+
+def _ip():
+    fn = _cfg().get("client_ip")
+    try:
+        return (fn() if fn else request.remote_addr) or ""
+    except Exception:  # noqa: BLE001
+        return request.remote_addr or ""
 
 
 def _csrf():
@@ -125,7 +137,7 @@ def _login():
     if request.method == "POST":
         username = request.form.get("username", "").strip()[:64]
         password = request.form.get("password", "")
-        keys = ("u:" + username.lower(), "ip:" + (request.remote_addr or ""))
+        keys = ("u:" + username.lower(), "ip:" + _ip())
         if not _csrf_ok():
             error, status = "หน้านี้หมดอายุ กรุณาลองใหม่", 400
         elif _throttled(keys):
@@ -135,16 +147,27 @@ def _login():
             session.permanent = True
             session["hx_user"] = username
             session["hx_exp"] = time.time() + SESSION_HOURS * 3600
-            log.info("login (HOSxP) user=%s ip=%s", username, request.remote_addr)
+            log.info("login (HOSxP) user=%s ip=%s", username, _ip())
+            _event("ok", username)
             return redirect(_safe_next(nxt) or home)
         else:
             _fail(keys)
-            log.info("login failed user=%s ip=%s", username, request.remote_addr)
+            log.info("login failed user=%s ip=%s", username, _ip())
+            _event("fail", username)
             error = "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง"
     resp = current_app.make_response((render_template_string(
         PAGE, title=cfg["title"], error=error, csrf=_csrf(), next=nxt, home=home), status))
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+def _event(kind, username):
+    fn = _cfg().get("events")
+    if fn:
+        try:
+            fn(kind, username, _ip())
+        except Exception as e:  # noqa: BLE001 — การแจ้งเตือนต้องไม่ทำให้ login ใช้ไม่ได้
+            log.warning("login event hook failed: %s", type(e).__name__)
 
 
 def _logout():

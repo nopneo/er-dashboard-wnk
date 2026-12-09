@@ -125,3 +125,35 @@ def test_render_bypass_rejected(hx, env, headers, good):
 def test_no_secret_closes_lan(hx, monkeypatch):
     monkeypatch.setitem(app_mod.app.extensions["hosxp_gate"], "ready", False)
     assert app_mod.app.test_client().get("/", environ_base=LAN).status_code == 503
+
+
+def _login_from(c, ip, user, pw):
+    env, h = {"REMOTE_ADDR": "127.0.0.1"}, {"X-Forwarded-For": ip}          # ผ่าน Apache บนเครื่องเดียวกัน
+    html = c.get("/login", environ_base=env, headers=h).get_data(as_text=True)
+    tok = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+    return c.post("/login", data={"csrf": tok, "username": user, "password": pw}, environ_base=env, headers=h)
+
+
+def test_fail_limit_is_per_real_ip_not_the_proxy(hx):
+    a = app_mod.app.test_client()
+    for i in range(hosxp_gate.MAX_FAILS):
+        _login_from(a, "192.168.70.1", f"nobody{i}", "x")
+    assert _login_from(a, "192.168.70.1", "nurse1", HPW).status_code == 429
+    assert _login_from(app_mod.app.test_client(), "192.168.70.2", "nurse1", HPW).status_code == 302
+
+
+def test_login_events_reach_login_notify(hx, monkeypatch, tmp_path):
+    import login_notify
+    sent = []
+    monkeypatch.setitem(login_notify._cfg, "path", str(tmp_path / "ln.sqlite"))
+    monkeypatch.setitem(login_notify._cfg, "known_user", lambda n: n == "nurse1")
+    monkeypatch.setitem(login_notify._cfg, "admins", "nurse1")
+    monkeypatch.setattr(login_notify, "_send_async", lambda text, s: sent.append(text))
+    monkeypatch.setattr(login_notify, "_start_ticker", lambda: None)
+    login_notify._set({"enabled": "1", "client_key": "ck", "secret_key": "sk", "fail_n": "3"})
+    c = app_mod.app.test_client()
+    for _ in range(3):
+        _login_from(c, "192.168.70.9", "mypassword99", "x")
+    _login_from(c, "192.168.70.8", "nurse1", HPW)
+    assert "192.168.70.9" in sent[0] and "mypassword99" not in sent[0] and "my***(12 ตัว)" in sent[0]
+    assert "ผู้ดูแลเข้าระบบ" in sent[-1] and "192.168.70.8" in sent[-1]
