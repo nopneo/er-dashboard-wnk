@@ -1,0 +1,127 @@
+"""ใน รพ. ต้อง login ด้วยชื่อ/รหัส HOSxP ก่อนดูทุกหน้า — นอก รพ. ตามเดิม · รายงานพยาบาล/รายชื่อเคสยังต้องใส่รหัส NP"""
+import hashlib
+import logging
+import re
+
+import pytest
+from werkzeug.security import generate_password_hash
+
+import app as app_mod
+import cases
+import db
+import hosxp_gate
+
+HPW = "hos1234"
+LAN = {"REMOTE_ADDR": "192.168.1.20"}
+OUTSIDE = {"CF-Connecting-IP": "8.8.8.8", "X-Forwarded-For": "8.8.8.8, 172.70.1.1"}
+LOOP = {"REMOTE_ADDR": "127.0.0.1"}
+
+
+def _md5(s):
+    return hashlib.md5(s.encode("tis-620")).hexdigest()
+
+
+@pytest.fixture
+def hx(fake_db, monkeypatch, caplog):
+    accounts = {"nurse1": (_md5(HPW), "N"), "ADMIN": (_md5(HPW), "N"), "old": (_md5(HPW), "Y")}
+    calls = []
+
+    def fetch_one(sql, args=None):
+        calls.append(args)
+        k = next((k for k in accounts if k.lower() == args[0].lower()), None)
+        return {"u": k, "h": accounts[k][0], "d": accounts[k][1]} if k else {}
+    monkeypatch.setattr(db, "fetch_one", fetch_one)
+    gate = app_mod.app.extensions["hosxp_gate"]
+    monkeypatch.setitem(gate, "enabled", True)
+    monkeypatch.setitem(gate, "ready", True)
+    monkeypatch.setattr(hosxp_gate, "_fails", {})
+    monkeypatch.setattr(app_mod, "NP_PASS_HASH", generate_password_hash("right-code", method="pbkdf2:sha256:1000"))
+    monkeypatch.setattr(app_mod, "_NP_TAG", "tag")
+    monkeypatch.setattr(app_mod, "NP_OPEN", False)
+    monkeypatch.setattr(app_mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(app_mod.audit_log, "propagate", True)
+    caplog.set_level(logging.INFO, logger="erdash.audit")
+    app_mod._np_fail._data.clear()
+    app_mod._np_fail_all.clear()
+    monkeypatch.setattr(cases, "get", lambda kind, d1, d2, shift: {"rows": [], "truncated": False, "kind": kind})
+    app_mod.app.config["TESTING"] = True
+    return accounts, calls
+
+
+def _login(c, user="nurse1", pw=HPW, nxt="/"):
+    html = c.get("/login?next=" + nxt, environ_base=LAN).get_data(as_text=True)
+    tok = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+    return c.post("/login", data={"csrf": tok, "username": user, "password": pw, "next": nxt}, environ_base=LAN)
+
+
+@pytest.mark.parametrize("url", ["/", "/nurse", "/nurse.xlsx", "/cases/revisit", "/check", "/export.png"])
+def test_lan_needs_hosxp_login_first(hx, url):
+    r = app_mod.app.test_client().get(url, environ_base=LAN)
+    assert r.status_code == 302 and "/login?" in r.location and "/nurse/login" not in r.location
+
+
+def test_api_needs_login(hx):
+    assert app_mod.app.test_client().get("/api/data.json", environ_base=LAN).status_code == 401
+
+
+def test_outside_unchanged(hx):
+    c = app_mod.app.test_client()
+    assert c.get("/", headers=OUTSIDE).status_code == 200
+    assert "/nurse/login" in c.get("/nurse", headers=OUTSIDE).location      # นอก รพ. ยังใช้รหัส NP ตามเดิม
+    assert hx[1] == []
+
+
+def test_hosxp_login_then_np_passcode_keeps_both(hx, caplog):
+    c = app_mod.app.test_client()
+    assert _login(c).status_code == 302
+    page = c.get("/", environ_base=LAN)
+    assert page.status_code == 200 and "nurse1" in page.get_data(as_text=True)
+    r = c.get("/cases/revisit", environ_base=LAN)
+    assert r.status_code == 302 and "/nurse/login" in r.location             # ยังต้องใส่รหัส NP
+    ok = c.post("/nurse/login", data={"passcode": "right-code", "next": "revisit"}, environ_base=LAN)
+    assert ok.status_code == 302
+    assert c.get("/cases/revisit", environ_base=LAN).status_code == 200      # login HOSxP ไม่หายหลังใส่รหัส
+    assert "user=nurse1" in caplog.text
+
+
+@pytest.mark.parametrize("user, pw", [("nurse1", "wrong"), ("old", HPW), ("admin", HPW), ("nobody", HPW)])
+def test_refused(hx, user, pw):
+    c = app_mod.app.test_client()
+    assert _login(c, user, pw).status_code == 200
+    assert c.get("/", environ_base=LAN).status_code == 302
+
+
+def test_logout(hx):
+    c = app_mod.app.test_client()
+    _login(c)
+    html = c.get("/", environ_base=LAN).get_data(as_text=True)
+    tok = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+    c.post("/logout", data={"csrf": tok}, environ_base=LAN)
+    assert c.get("/", environ_base=LAN).status_code == 302
+
+
+def test_render_token_lets_local_chromium_in(hx):
+    with app_mod.app.test_request_context():
+        rt = app_mod._hx_render.dumps("render")
+        t = app_mod._np_token.dumps("tag")
+    c = app_mod.app.test_client()
+    assert c.get("/?print=1&rt=" + rt, environ_base=LOOP).status_code == 200
+    assert c.get(f"/nurse?print=1&t={t}&rt={rt}", environ_base=LOOP).status_code == 200
+
+
+@pytest.mark.parametrize("env, headers, good", [
+    (LOOP, {}, False),                                            # โทเคนผิด
+    (LOOP, {"X-Forwarded-For": "192.168.1.20"}, True),           # มาทาง Apache
+    (LOOP, {"CF-Connecting-IP": "192.168.1.20"}, True),          # มาทาง cloudflared
+    (LAN, {}, True),                                              # ไม่ใช่เครื่องตัวเอง
+])
+def test_render_bypass_rejected(hx, env, headers, good):
+    with app_mod.app.test_request_context():
+        rt = app_mod._hx_render.dumps("render") if good else "bad"
+    with app_mod.app.test_request_context("/?rt=" + rt, environ_base=env, headers=headers):
+        assert app_mod._render_bypass() is False
+
+
+def test_no_secret_closes_lan(hx, monkeypatch):
+    monkeypatch.setitem(app_mod.app.extensions["hosxp_gate"], "ready", False)
+    assert app_mod.app.test_client().get("/", environ_base=LAN).status_code == 503

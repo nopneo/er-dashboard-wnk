@@ -32,6 +32,7 @@ from werkzeug.security import check_password_hash
 import cases
 import check
 import db
+import hosxp_gate
 import nurse_report
 import privacy
 import queries
@@ -182,6 +183,7 @@ def _view_data(d1, d2, shift, public):
 
 
 @app.route("/")
+@hosxp_gate.login_required
 def dashboard():
     d1, d2, shift, public = _view_params()
     return render_template("dashboard.html", d=_view_data(d1, d2, shift, public), presets=_fy_presets(),
@@ -189,6 +191,7 @@ def dashboard():
 
 
 @app.route("/api/data.json")
+@hosxp_gate.login_required
 def api_data():
     d1, d2, shift, public = _view_params()
     return jsonify(_view_data(d1, d2, shift, public))
@@ -265,6 +268,29 @@ app.config.update(SESSION_COOKIE_NAME="erdash_session",   # ไม่ชนก�
                   SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
                   PERMANENT_SESSION_LIFETIME=timedelta(hours=NP_LOGIN_HOURS))
 _np_token = URLSafeTimedSerializer(app.secret_key, salt="nurse-export")
+_hx_render = URLSafeTimedSerializer(app.secret_key, salt="hosxp-render")
+
+
+def _render_bypass():
+    """chromium ของปุ่มส่งออก (เปิดหน้าเองจากเครื่องนี้) ผ่านด่าน HOSxP ได้ด้วยโทเคนอายุ 3 นาที
+    — เฉพาะคำขอตรงจาก loopback ที่ไม่ผ่าน Apache/cloudflared (ไม่มี X-Forwarded-For / CF-Connecting-IP)"""
+    if (request.remote_addr not in ("127.0.0.1", "::1") or request.headers.get("X-Forwarded-For")
+            or request.headers.get("CF-Connecting-IP")):
+        return False
+    try:
+        return _hx_render.loads(request.args.get("rt", ""), max_age=180) == "render"
+    except BadSignature:
+        return False
+
+
+#: ใน รพ. ต้อง login ด้วยชื่อ/รหัส HOSxP ก่อนดูทุกหน้า (นอก รพ. หน้าสาธารณะ/รายงานพยาบาลตามเดิม) · ER_HOSXP_LOGIN=0 = ปิด
+#: รายงานพยาบาล / รายชื่อเคส ยังต้องใส่รหัส ER_NP_PASS_HASH เพิ่มอีกชั้นเหมือนเดิม
+#: ต้องมี ER_SECRET_KEY หรือ ER_NP_PASS_HASH (key เดียวกันทุก worker) ไม่งั้นหน้าในเครือข่ายปิด (503)
+hosxp_gate.init(app, fetch_one=lambda sql, args: db.fetch_one(sql, args), from_lan=lambda: _from_lan(),
+                secret_key=app.secret_key if (os.getenv("ER_SECRET_KEY") or NP_PASS_HASH) else "",
+                cookie_name="erdash_session", title="ER Dashboard",
+                enabled=os.getenv("ER_HOSXP_LOGIN", "1") == "1", bypass=_render_bypass)
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=max(NP_LOGIN_HOURS, hosxp_gate.SESSION_HOURS))
 
 
 def _np_ok():
@@ -354,7 +380,9 @@ def nurse_login():
         if fails >= NP_MAX_FAIL or (NP_MAX_FAIL_ALL and _np_global_fails() >= NP_MAX_FAIL_ALL):
             error = "ใส่รหัสผิดหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่"
         elif check_password_hash(NP_PASS_HASH, request.form.get("passcode", "").strip()):
+            hx = {k: v for k, v in session.items() if k.startswith("hx_")}   # คง login HOSxP ไว้
             session.clear()
+            session.update(hx)
             session.permanent = True
             session["np"] = _NP_TAG
             if "next" in back:
@@ -392,6 +420,7 @@ def _nurse_presets():
 
 
 @app.route("/nurse")
+@hosxp_gate.login_required
 @nurse_required
 def nurse():
     d1, d2 = _nurse_params()
@@ -400,6 +429,7 @@ def nurse():
 
 
 @app.route("/nurse.xlsx")
+@hosxp_gate.login_required
 @nurse_required
 def nurse_xlsx():
     d1, d2 = _nurse_params()
@@ -458,6 +488,7 @@ def _export_flag():
 
 
 @app.route("/export.<fmt>")
+@hosxp_gate.login_required
 def export(fmt):
     """ส่งออกหน้าแดชบอร์ดเป็น PNG / JPG / PDF ด้วย chromium headless (เรียกหน้าเดิมด้วย ?print=1)"""
     if fmt not in MIME or not EXPORT_ENABLED:
@@ -467,13 +498,14 @@ def export(fmt):
         if not _np_ok():
             return redirect(url_for("nurse_login", d1=request.args.get("d1"), d2=request.args.get("d2")))
         d1, d2 = _nurse_params()
-        qs = urllib.parse.urlencode({"d1": d1, "d2": d2, "print": "1", "t": _np_token.dumps(_NP_TAG)})
+        qs = urllib.parse.urlencode({"d1": d1, "d2": d2, "print": "1", "t": _np_token.dumps(_NP_TAG),
+                                     "rt": _hx_render.dumps("render")})
         url = f"http://127.0.0.1:{os.getenv('PORT', '6200')}/nurse?{qs}"
         name = f"er_nurse_{d1}_{d2}.{fmt}"
     else:
         d1, d2, shift, public = _view_params()
         qs = urllib.parse.urlencode({"d1": d1, "d2": d2, "shift": shift, "print": "1",
-                                     **({"public": "1"} if public else {})})
+                                     **({"public": "1"} if public else {}), "rt": _hx_render.dumps("render")})
         url = f"http://127.0.0.1:{os.getenv('PORT', '6200')}/?{qs}"
         name = f"er_{d1}_{d2}{'' if shift == 'all' else '_' + shift}.{fmt}" + ("|public" if public else "")
     cache_key = name                                            # ไฟล์ของคนนอกต้องไม่ได้ฉบับเต็มจาก cache
@@ -560,6 +592,7 @@ def _np_session_ok():
 
 
 @app.route("/cases/<kind>")
+@hosxp_gate.login_required
 def cases_page(kind):
     if kind not in cases.KINDS:
         abort(404)
@@ -576,8 +609,8 @@ def cases_page(kind):
         shift = request.args.get("shift") if request.args.get("shift") in queries.SHIFTS else "all"
         with queries.build_slot():
             data = cases.get(kind, d1, d2, shift)
-        audit_log.info("CASES view kind=%s range=%s..%s shift=%s rows=%d ip=%s", kind, d1, d2, shift,
-                       len(data["rows"]), _client_ip())
+        audit_log.info("CASES view kind=%s range=%s..%s shift=%s rows=%d ip=%s user=%s", kind, d1, d2, shift,
+                       len(data["rows"]), _client_ip(), hosxp_gate.current_user() or "-")
         resp = app.make_response(render_template("cases.html", kind=kind, kinds=cases.KINDS, block=None, d=data,
                                                  d1=d1, d2=d2, shift=shift, shifts=queries.SHIFTS,
                                                  red_cutoff=queries.RED_MAX_MIN, level_color=queries.LEVEL_COLOR))
@@ -587,6 +620,7 @@ def cases_page(kind):
 
 
 @app.route("/check")
+@hosxp_gate.login_required
 def check_page():
     """Data Audit — รหัสที่แอปใช้เทียบกับข้อมูลของ รพ. นี้ (ค่าเริ่มต้น 30 วันล่าสุด) · เฉพาะจำนวนนับ"""
     if not _check_allowed():
