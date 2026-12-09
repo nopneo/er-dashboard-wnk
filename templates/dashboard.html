@@ -56,6 +56,7 @@
 {% endmacro %}
 
 <body class="{{ 'print-mode' if print_mode }}">
+{% if not print_mode %}{% include "_hosxp_bar.html" %}{% endif %}
 
 <form class="toolbar" method="get">
   <label>ตั้งแต่ <input type="date" name="d1" value="{{ d.d1 }}"></label>

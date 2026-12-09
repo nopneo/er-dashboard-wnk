@@ -1,0 +1,1 @@
+{% if hosxp_user() %}<form method="post" action="{{ url_for('hosxp_logout') }}" style="margin:0;padding:4px 12px;background:#eef3ff;font-size:.85rem;text-align:right">ผู้ใช้ HOSxP: <b>{{ hosxp_user() }}</b> · <input type="hidden" name="csrf" value="{{ hosxp_csrf() }}"><button type="submit" style="font-size:.85rem">ออกจากระบบ</button></form>{% endif %}
