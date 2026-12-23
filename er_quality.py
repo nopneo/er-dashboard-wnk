@@ -84,6 +84,11 @@ REFER_STEPS = [("r1", "รอเข้า ER", "t0", "t_enter"), ("r2", "รอ�
                ("r3", "รอผล Lab", "t_first", "t_res"), ("r4", "ตัดสินใจ / เตรียมส่ง", "t_res", "t_ref")]
 #: จำนวนโรคที่แสดง · เวลาครบน้อยกว่านี้ (ราย) = ยังไม่ควรสรุป
 REFER_TOP, REFER_MIN = 10, 5
+#: เกณฑ์ของบล็อก "แนวทางลดเวลารอ" — เป็นค่าที่แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง: ร้อยละที่ทันเวลาอย่างน้อย · นาทีเฉลี่ยก่อน Refer ไม่เกิน
+GOAL_PCT = min(max(int(os.getenv("ER_QUALITY_GOAL_PCT", "80")), 1), 99)
+GOAL_REFER = max(int(os.getenv("ER_QUALITY_REFER_MAX", "90")), 1)
+#: ผู้ป่วยน้อยกว่านี้ไม่สร้างข้อเสนอ · เกินเกณฑ์กี่เท่าจึงเป็น "เร่งด่วน" · ไม่ระบุระดับเกินกี่ %
+ADVICE_MIN, ADVICE_HIGH, NOLEVEL_PCT = 20, 1.5, 1.0
 
 
 # ---------------------------------------------------------------- คำสั่ง SQL
@@ -338,6 +343,94 @@ def _notes(total, same_pct, has_leave):
     return out
 
 
+def _advice(r):
+    """ข้อเสนอท้ายหน้า (แบบบล็อก 17 ของ OPD Dashboard) — ขึ้นเฉพาะเรื่องที่ไม่ถึงเกณฑ์ของช่วงที่เลือก เรียงเรื่องที่ห่างเกณฑ์มากก่อน
+    ratio ของร้อยละ = ส่วนที่ไม่ทัน ÷ ส่วนที่ยอมให้ไม่ทัน (เกณฑ์ 80% ทำได้ 60% = 40/20 = 2 เท่า)"""
+    out, sp = [], r["policy"]["spans"]
+    miss = lambda pct: (100 - pct) / (100 - GOAL_PCT)
+    low = lambda x: x["pct"] is not None and x["n"] >= ADVICE_MIN and x["pct"] < GOAL_PCT
+
+    def add(key, title, ratio, evidence, actions, track):
+        out.append({"key": key, "title": title, "ratio": round(ratio, 2), "level": "high" if ratio >= ADVICE_HIGH else "mid",
+                    "evidence": evidence, "actions": actions, "track": track})
+
+    sick = [x for x in r["policy_levels"] if x["level"] in (1, 2) and x["doc"]["n"]]
+    n = sum(x["doc"]["n"] for x in sick)
+    if n:
+        doc = {"n": n, "pct": round(sum(x["doc"]["pct"] * x["doc"]["n"] for x in sick) / n, 1)}
+        if low(doc):
+            add("doc12", "ให้ผู้ป่วยระดับ 1–2 พบแพทย์ทันเกณฑ์", miss(doc["pct"]),
+                f"ทันเกณฑ์ {doc['pct']}% ของ {n:,} ราย · " + " · ".join(
+                    f"ระดับ {x['level']} (≤ {x['target']} นาที) {x['doc']['pct']}%" for x in sick),
+                ["แจ้งแพทย์ทันทีที่คัดกรองได้ระดับ 1–2 ไม่รอทำบัตรหรือซักประวัติจบ",
+                 "กำหนดแพทย์ผู้รับผิดชอบระดับ 1–2 ทุกเวร และผู้สำรองเมื่อติดหัตถการ",
+                 "กดเริ่มตรวจเมื่อแพทย์ถึงตัวผู้ป่วย และทบทวนรายที่เกินเกณฑ์ว่ารอจริงหรือลงเวลาช้า"],
+                f"ระดับ 1–2 พบแพทย์ทันเกณฑ์ ≥ {GOAL_PCT}% (หัวข้อ 2)")
+    if low(sp["p20"]):
+        add("p20", "ลดเวลารอพบแพทย์", miss(sp["p20"]["pct"]),
+            f"พบแพทย์ใน 20 นาที {sp['p20']['pct']}% ของ {sp['p20']['n']:,} ราย · เฉลี่ย {sp['p20']['avg']} นาที",
+            ["แยกช่องทางผู้ป่วยระดับ 4–5 ออกจากผู้ป่วยฉุกเฉิน หรือส่งตรวจ OPD ในเวลาราชการ",
+             "ดูว่าเวรใดรอนานสุด (ตัวเลือกเวรด้านบน) แล้วจัดแพทย์ให้ตรงช่วงที่ผู้ป่วยมาก",
+             "ให้พยาบาลเริ่มตรวจตามแนวทางที่ตกลงกับแพทย์ไว้ เช่น EKG หรือเจาะเลือด ระหว่างรอ"],
+            f"พบแพทย์ใน 20 นาที ≥ {GOAL_PCT}% (หัวข้อ 1)")
+    if low(sp["p70"]):
+        add("p70", "ลดเวลารอผลตรวจ", miss(sp["p70"]["pct"]),
+            f"ได้ผลใน 70 นาที {sp['p70']['pct']}% ของ {sp['p70']['n']:,} ราย · เฉลี่ย {sp['p70']['avg']} นาที",
+            ["ตกลงกับห้อง Lab และ X-ray ให้มีคิวด่วนของ ER พร้อมเวลารายงานผล",
+             "ส่งสิ่งส่งตรวจทันที ไม่รอรวมรอบ และแจ้งผลวิกฤตทางโทรศัพท์",
+             "ใช้ชุดคำสั่งตรวจตามกลุ่มอาการ ลดการสั่งเพิ่มหลายรอบ"],
+            f"ได้ผลใน 70 นาที ≥ {GOAL_PCT}% (หัวข้อ 1)")
+    if low(sp["p30"]):
+        adm = r["policy"]["admit30"]
+        add("p30", "ตัดสินใจและย้ายออกจาก ER ให้เร็วหลังได้ผล", miss(sp["p30"]["pct"]),
+            f"ออกจาก ER ใน 30 นาทีหลังได้ผล {sp['p30']['pct']}% ของ {sp['p30']['n']:,} ราย · เฉลี่ย {sp['p30']['avg']} นาที"
+            + (f" · เฉพาะ Admit {adm['pct']}% ของ {adm['n']:,} ราย" if adm["n"] else ""),
+            ["แจ้งแพทย์ทันทีที่ผลครบ ไม่รอให้แพทย์เปิดดูเอง",
+             "จองเตียงล่วงหน้าเมื่อคาดว่าจะ Admit และตกลงเวลารับผู้ป่วยกับหอผู้ป่วย",
+             "เตรียมใบส่งต่อและประสานโรงพยาบาลปลายทางไปพร้อมกับรอผล"],
+            f"ออกจาก ER ใน 30 นาทีหลังได้ผล ≥ {GOAL_PCT}% (หัวข้อ 1)")
+    if low(sp["p120"]):
+        add("p120", "ลดเวลารวมใน ER ให้ไม่เกิน 2 ชั่วโมง", miss(sp["p120"]["pct"]),
+            f"จบใน 2 ชั่วโมง {sp['p120']['pct']}% ของ {sp['p120']['n']:,} ราย · เฉลี่ย {sp['p120']['avg']} นาที",
+            ["ทบทวนผู้ป่วยที่อยู่ครบ 90 นาทีทุกราย ว่ารออะไรอยู่",
+             "ย้ายผู้ป่วยสังเกตอาการไปพื้นที่สังเกตอาการหรือหอผู้ป่วย"],
+            f"จบใน 2 ชั่วโมง ≥ {GOAL_PCT}% (หัวข้อ 1)")
+    ref = r["refer"]["total"]
+    if ref["ok"] >= REFER_MIN and ref["total"] > GOAL_REFER:
+        name = {k: label for k, label, _, _ in REFER_STEPS}
+        dx = [x for x in r["refer"]["items"] if x["rank"] and not x["few"]]
+        worst = max(dx, key=lambda x: x["total"], default=None)
+        add("refer", "ลดเวลาก่อนส่งต่อผู้ป่วย", ref["total"] / GOAL_REFER,
+            f"เฉลี่ย {ref['total']} นาที จาก {ref['ok']:,} รายที่เวลาครบ (Refer ทั้งหมด {ref['n']:,}) · "
+            f"นานสุดที่ขั้น{name[ref['slow']]} {ref['steps'][ref['slow']]} นาที"
+            + (f" · โรคที่นานสุด {worst['code']} {worst['total']} นาที ({worst['ok']} ราย)" if worst else ""),
+            ["Stroke / STEMI: ประสานส่งต่อทันทีที่วินิจฉัยได้ ส่งผล Lab ตามไปภายหลังถ้าปลายทางยอมรับ",
+             "ตกลงกับโรงพยาบาลปลายทางว่า Lab ใดจำเป็นก่อนส่งในแต่ละโรค",
+             "เตรียมรถ ทีม และเอกสารส่งต่อตั้งแต่เริ่มสงสัย ไม่รอผลครบ"],
+            f"เวลาก่อน Refer เฉลี่ย ≤ {GOAL_REFER} นาที (หัวข้อ 7)")
+    total = r["total"]
+    if total["n"] >= ADVICE_MIN and total["los_cover"] < GOAL_PCT:
+        gap = next(i for i in r["issues"] if i["key"] == "no_exit")
+        add("data", "ลงเวลาใน HOSxP ให้ครบ โดยเฉพาะเวลาออกจาก ER", GOAL_PCT / max(total["los_cover"], 1),
+            f"มีเวลาออกที่ใช้ได้ {total['los_cover']}% · กลับบ้านแต่ไม่มีเวลาออก {gap['n']:,} ราย"
+            + (f" · เวลาเข้า ER ตรงกับเวลาเปิด visit {r['same_pct']}%" if r["same_pct"] > SAME_WARN else ""),
+            ["ลงเวลาออกจาก ER ทุกราย รวมผู้ป่วยทำแผล ฉีดยา และรับบริการอื่น",
+             "แก้เวลาเข้า ER ให้ตรงเวลาจริง ไม่ใช้ค่าที่ระบบเติมให้",
+             "หัวหน้าเวรตรวจรายที่เวลาไม่ครบก่อนส่งเวร"],
+            f"มีเวลาออกที่ใช้ได้ ≥ {GOAL_PCT}% (หัวข้อ 8)")
+    none = next((x["n"] for x in r["policy_levels"] if x["level"] is None), 0)
+    pct = queries._pct(none, total["n"]) if total["n"] else 0
+    if none >= REFER_MIN and pct >= NOLEVEL_PCT:
+        add("nolevel", "ลงระดับคัดกรองให้ครบ และเปิด visit ให้ตรงแผนก", min(pct / NOLEVEL_PCT, ADVICE_HIGH - .1),
+            f"ไม่ระบุระดับ {none:,} ราย ({pct}% ของผู้ป่วย)",
+            ["ER ลงระดับคัดกรองทุกรายที่รับไว้",
+             "ห้องบัตรเลือกแผนก OPD ถ้าผู้ป่วยไม่ได้เข้า ER",
+             "ถ้าคัดกรองแล้วส่งไป OPD ให้ยกเลิกทะเบียน ER ด้วย"],
+            f"ไม่ระบุระดับ < {NOLEVEL_PCT:g}% (หัวข้อ 2)")
+    out.sort(key=lambda x: -x["ratio"])
+    return {"items": out, "goal": GOAL_PCT, "time": sp["p120"], "doc": r["policy"]["doc"]}
+
+
 def _month_spans(d1, d2):
     """แบ่งช่วงวันที่เป็นรายเดือน — ทั้งปีงบในคำสั่งเดียวเกิน ER_DB_TIMEOUT (60 วิ)"""
     a, end, out = date.fromisoformat(d1), date.fromisoformat(d2), []
@@ -406,7 +499,7 @@ def _assemble(data, d1, d2, level="all"):
         steps.append({"key": k, "label": label, "n": cnt, "pct": queries._pct(cnt, n),
                       "avg": round(tot(src, f"{k}_s") / cnt, 1) if cnt else None})
     p_total = _policy(policy)
-    return {
+    out = {
         "total": total,
         "policy": p_total,
         "refer": _refer(refer),
@@ -428,6 +521,8 @@ def _assemble(data, d1, d2, level="all"):
         "notes": _notes(total, same_pct, tot(rows, "has_leave")),
         "period_label": queries._thai_range(d1, d2),
     }
+    out["advice"] = _advice(out)
+    return out
 
 
 _cache = TTLCache(maxsize=16)

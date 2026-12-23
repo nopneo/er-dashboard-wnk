@@ -25,6 +25,23 @@
   table.t.q tr.few td.m { color: #94a3b8; }
   table.t.q td.dx { white-space: normal; min-width: 180px; }
   table.t.q tr.grp td { text-align: left; font-family: 'Kanit'; font-weight: 600; color: var(--maroon); background: var(--rose-2); }
+  .recs-sum { font-size: 15px; margin: 0 0 12px; }
+  .recs-sum b { font-family: 'Kanit'; font-weight: 600; color: #047857; }
+  .recs-sum b.bad { color: var(--red-d); }
+  .recs-tag { margin-left: auto; font: 600 13px 'Kanit'; color: #78350f; background: #fcd34d; border-radius: 99px; padding: 3px 12px; }
+  .recs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .rec { border: 1px solid #fde3c0; border-left: 5px solid #ea580c; border-radius: 12px; padding: 12px 14px; background: #fffaf3;
+         display: flex; flex-direction: column; gap: 7px; break-inside: avoid; }
+  .rec.high { border-color: var(--rose-b); border-left-color: var(--red-d); background: #fff6f6; }
+  .rec .rh { display: flex; align-items: center; gap: 8px; }
+  .rec .rh .n { flex: none; width: 26px; height: 26px; border-radius: 50%; background: var(--maroon); color: #fff; font: 600 14px 'Kanit'; display: grid; place-items: center; }
+  .rec .rh .tt { font: 600 16.5px 'Kanit'; color: var(--maroon); line-height: 1.3; }
+  .rec .rh .lv { margin-left: auto; flex: none; font: 600 12px 'Kanit'; color: #fff; background: #c2410c; border-radius: 99px; padding: 2px 9px; }
+  .rec.high .rh .lv { background: var(--red-d); }
+  .rec .ev { font-size: 14px; background: #fff; border-radius: 8px; padding: 6px 9px; }
+  .rec ul { margin: 0; padding-left: 20px; font-size: 14.5px; line-height: 1.5; }
+  .rec .tk { font-size: 13.5px; color: #047857; font-weight: 600; margin-top: auto; }
+  @media (max-width: 900px) { .recs { grid-template-columns: minmax(0, 1fr); } }
 </style>
 </head>
 <body class="ck-page">
@@ -227,6 +244,27 @@
       <tr class="tot"><td class="l">ผู้ป่วยที่ติดอย่างน้อย 1 เรื่อง</td><td>{{ num(q.any_issue.n) }}</td><td>{{ q.any_issue.pct }}%</td>{% if multi %}{% for v in q.any_issue.months %}<td>{{ num(v) }}</td>{% endfor %}{% endif %}</tr>
     </table></div>
     <p class="ck-note">ผู้ป่วย 1 รายอาจติดหลายเรื่อง แถวบนรวมกันจึงมากกว่าแถวสุดท้ายได้</p>
+  </section>
+
+  {% set a = q.advice %}
+  <section class="block" id="advice">
+    <header><span class="no">9</span><span class="t">แนวทางลดเวลารอ — สรุปจากข้อมูลช่วงนี้</span>{% if a['items'] %}<span class="recs-tag">{{ a['items'] | length }} เรื่องที่ควรปรับ</span>{% endif %}</header>
+    <p class="recs-sum">⏱ เวลารวมเฉลี่ย <b class="{{ 'bad' if a.time.avg is not none and a.time.avg > a.time.target }}">{{ val(a.time.avg, ' นาที') }}</b> (เป้าหมาย ≤ {{ a.time.target }})
+      · ✅ จบใน 2 ชม. <b class="{{ 'bad' if a.time.pct is not none and a.time.pct < a.goal }}">{{ val(a.time.pct, '%') }}</b> (เป้าหมาย ≥ {{ a.goal }}%) คิดจาก {{ num(a.time.n) }} ราย
+      · 🩺 พบแพทย์ทันเกณฑ์ของระดับ <b class="{{ 'bad' if a.doc.pct is not none and a.doc.pct < a.goal }}">{{ val(a.doc.pct, '%') }}</b>{% if a['items'] %} · เรียงจากเรื่องที่ห่างเป้ามากที่สุด{% endif %}</p>
+    {% if a['items'] %}
+    <div class="recs">
+      {% for r in a['items'] %}
+      <div class="rec {{ r.level }}">
+        <div class="rh"><span class="n">{{ loop.index }}</span><span class="tt">{{ r.title }}</span><span class="lv">{{ 'เร่งด่วน' if r.level == 'high' else 'ควรปรับ' }}</span></div>
+        <div class="ev">📊 {{ r.evidence }}</div>
+        <ul>{% for x in r.actions %}<li>{{ x }}</li>{% endfor %}</ul>
+        <div class="tk">🎯 ติดตาม: {{ r.track }}</div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}<p class="ck-note">✅ ไม่พบเรื่องที่ต่ำกว่าเป้าหมายในช่วงนี้ (เรื่องที่มีผู้ป่วยน้อยเกินไปจะไม่นำมาสรุป)</p>{% endif %}
+    <p class="ck-note">ตัวเลขสร้างอัตโนมัติจากช่วงที่เลือก แต่ละข้อขึ้นเมื่อไม่ถึงเป้าหมายเท่านั้น · แนวทางเป็นข้อเสนอตั้งต้นให้ทีม ER / PCT พิจารณา · เป้าหมาย {{ a.goal }}% และเวลาก่อน Refer เป็นค่าที่แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง</p>
   </section>
   {% endif %}
 
