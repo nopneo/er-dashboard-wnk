@@ -229,6 +229,41 @@ def test_page_shows_advice(web, fake_db):
     assert "แนวทางลดเวลารอ — สรุปจากข้อมูลช่วงนี้" in html and "ไม่ใช่เกณฑ์กระทรวง" in html and "🎯 ติดตาม" in html
 
 
+def test_charts_use_the_same_numbers_as_tables(web):
+    r = q.build(D1, D2, "all")
+    c = q.charts(r)
+    assert [[x["v"] for x in p["rows"]] for p in c["policy_levels"][1:]] == \
+        [[x["spans"][k]["pct"] for x in r["policy_levels"]] for k, *_ in q.POLICY]
+    assert [x["v"] for x in c["k_levels"][0]["rows"]] == [x["los"] for x in r["levels"]]
+    assert [x["v"] for x in c["steps"]] == [s["avg"] for s in r["steps"]]
+    assert sorted(x["v"] for x in c["issues"]) == sorted(i["n"] for i in r["issues"] if i["n"])
+    for x in c["refer"]["rows"]:
+        assert sum(s["w"] for s in x["segs"]) <= 101                       # แท่งไม่ล้นช่อง
+    assert all(0 <= x["w"] <= 100 for p in c["policy_levels"] + c["k_levels"] for x in p["rows"] if x["w"] is not None)
+
+
+def test_trend_breaks_the_line_where_a_month_has_no_value():
+    p = q._trend_panel("ก", "%", [("a", 50.0, 9), ("b", 60.0, 9), ("c", None, 0), ("d", 0.0, 9), ("e", 100.0, 9)], 80)
+    assert len(p["lines"]) == 2 and p["pts"][2]["y"] is None
+    assert p["pts"][3]["y"] == q.CHART_Y[1] and p["pts"][4]["y"] == q.CHART_Y[0] and p["pts"][4]["last"]
+
+
+def test_page_chart_view_and_toggle(web):
+    table = web.get(f"/quality?d1={D1}&d2={D2}&level=12").get_data(as_text=True)
+    chart = web.get(f"/quality?d1={D1}&d2={D2}&level=12&view=chart").get_data(as_text=True)
+    assert 'id="q-tip"' not in table and 'class="hb' not in table
+    assert 'id="q-tip"' in chart and 'class="hb' in chart and "ไม่ใช่เกณฑ์กระทรวง" in chart
+    assert 'name="view" value="chart"' in chart                            # กด "ดูข้อมูล" แล้วยังอยู่มุมมองกราฟ
+    on = re.search(r'class="q-view".*?</div>', chart, re.S)[0]
+    assert "view=chart" in on and on.count("level=12") == 2 and on.count('aria-current="true"') == 1
+
+
+def test_chart_view_without_visits_and_outside_lan(fake_db):
+    c = app_mod.app.test_client()
+    assert "ไม่มีผู้ป่วย ER ในช่วงที่เลือก" in c.get("/quality?view=chart").get_data(as_text=True)
+    assert c.get("/quality?view=chart", **OUTSIDE).status_code == 403
+
+
 def test_page_without_visits(fake_db):
     assert "ไม่มีผู้ป่วย ER ในช่วงที่เลือก" in app_mod.app.test_client().get("/quality").get_data(as_text=True)
 

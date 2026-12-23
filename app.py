@@ -70,7 +70,7 @@ class PrefixMiddleware:
 app = Flask(__name__)
 app.wsgi_app = PrefixMiddleware(app.wsgi_app)
 
-VERSION = "1.11.0"
+VERSION = "1.12.0"
 ICON_VERSION = "1"
 DEV_CONTACT = "นายเผด็จชัย สิงหล โรงพยาบาลวังน้ำเขียว"
 
@@ -650,7 +650,10 @@ def quality_page():
     d1, d2, shift = _params()
     level = request.args.get("level") if request.args.get("level") in er_quality.LEVELS else "all"
     compare = request.args.get("cmp") == "1"        # ดึงข้อมูลเพิ่มอีกเท่าตัว จึงทำเมื่อกดเท่านั้น
-    return render_template("quality.html", q=er_quality.build(d1, d2, shift, level, compare), d1=d1, d2=d2, shift=shift,
+    view = "chart" if request.args.get("view") == "chart" else "table"
+    q = er_quality.build(d1, d2, shift, level, compare)
+    return render_template("quality.html", q=q, d1=d1, d2=d2, shift=shift, view=view,
+                           ch=er_quality.charts(q) if view == "chart" and q["total"]["n"] else None,
                            level=level, compare=compare, levels=er_quality.LEVELS, policy_defs=er_quality.POLICY,
                            refer_steps=er_quality.REFER_STEPS, refer_min=er_quality.REFER_MIN,
                            shifts=queries.SHIFTS, presets=_quality_presets(), pharmacy_col=er_quality.ST_PHARMACY,

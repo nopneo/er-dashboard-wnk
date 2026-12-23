@@ -1,0 +1,64 @@
+{# กราฟของหน้า ER คุณภาพ (view=chart) — ข้อมูลจาก er_quality.charts() · ค่าทุกตัวดูในมุมมองตารางได้ #}
+{% macro tip(v, l) %}tabindex="0" data-v="{{ v }}" data-l="{{ l }}"{% endmacro %}
+
+{% macro level_panels(panels) %}
+<div class="cg">
+  {% for p in panels %}
+  <figure class="cp"><figcaption>{{ p.label }}</figcaption>
+    {% for r in p.rows %}
+    <div class="hb{{ ' few' if r.few }}" {{ tip('–' if r.v is none else r.v ~ p.unit, (('ระดับ %d ' % r.level) if r.level is not none else '') ~ r.name ~ ' · คิดจาก ' ~ '{:,}'.format(r.n) ~ ' ราย') }}>
+      <span class="hl">{% if r.level is not none %}<span class="lvl" style="background:{{ r.color }}">{{ r.level }}</span>{% else %}ไม่ระบุ{% endif %}</span>
+      <span class="ht">{% if r.v is not none %}<i style="width:{{ r.w }}%"></i>{% endif %}{% if p.goal %}<u style="left:{{ p.goal }}%"></u>{% endif %}</span>
+      <span class="hv">{% if r.v is none %}–{% else %}{{ r.v }}{{ '%' if p.unit == '%' }}{% endif %}</span>
+    </div>
+    {% endfor %}
+  </figure>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro trend_panels(panels) %}
+<div class="cg">
+  {% for p in panels %}
+  <figure class="cp"><figcaption>{{ p.label }}</figcaption>
+    <svg viewBox="0 0 320 170" role="img" aria-label="{{ p.label }} รายเดือน">
+      {% for g in p.grid %}<line x1="34" x2="308" y1="{{ g.y }}" y2="{{ g.y }}" class="gl"></line><text x="28" y="{{ g.y + 4 }}" text-anchor="end">{{ g.label }}</text>{% endfor %}
+      {% if p.goal_y is not none %}<line x1="34" x2="308" y1="{{ p.goal_y }}" y2="{{ p.goal_y }}" class="goal"></line>{% endif %}
+      {% for line in p.lines %}<polyline points="{{ line }}" class="ln"></polyline>{% endfor %}
+      {% for t in p.pts %}
+        {% if t.show %}<text x="{{ t.x }}" y="164" text-anchor="middle">{{ t.label }}</text>{% endif %}
+        {% if t.y is not none %}<g class="pt" {{ tip(t.v ~ p.unit, t.label ~ ' · คิดจาก ' ~ '{:,}'.format(t.n) ~ ' ราย') }}>
+          <rect x="{{ t.x - p.step / 2 }}" y="8" width="{{ p.step }}" height="140"></rect><circle cx="{{ t.x }}" cy="{{ t.y }}" r="4"></circle></g>
+        {% if t.last %}<text x="{{ t.x }}" y="{{ t.y - 9 if t.y > 20 else t.y + 18 }}" text-anchor="end" class="lb">{{ t.v }}{{ '%' if p.unit == '%' }}</text>{% endif %}{% endif %}
+      {% endfor %}
+    </svg>
+  </figure>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro bars(rows, unit) %}
+<div class="wb">
+  {% for r in rows %}
+  <div class="hb" {{ tip('{:,}'.format(r.v) ~ unit if r.v is not none else '–', r.label ~ ' · ' ~ r.note) }}>
+    <span class="hl">{{ r.label }}</span>
+    <span class="ht">{% if r.v is not none %}<i style="width:{{ r.w }}%"></i>{% endif %}</span>
+    <span class="hv">{{ '{:,}'.format(r.v) if r.v is not none else '–' }}<small>{{ r.note }}</small></span>
+  </div>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro refer_bars(c, steps) %}
+<div class="lg">{% for k, label, a, b in steps %}<span><i class="s{{ loop.index }}"></i>{{ label }}</span>{% endfor %}</div>
+<div class="wb">
+  {% for r in c.rows %}
+  <div class="hb{{ ' few' if r.few }}{{ ' sum' if r.sum }}">
+    <span class="hl">{{ r.label }}<small>{{ r.note }}</small></span>
+    <span class="ht st">{% for s in r.segs %}<i class="s{{ loop.index }}" style="width:{{ s.w }}%" {{ tip(s.v ~ ' นาที', r.label ~ ' · ' ~ s.label) }}></i>{% endfor %}</span>
+    <span class="hv">{{ r.total }}</span>
+  </div>
+  {% endfor %}
+</div>
+{% if c.skipped %}<p class="ck-note">ไม่มีรายที่เวลาครบ จึงไม่มีแท่ง: {{ c.skipped | join(' · ') }}</p>{% endif %}
+{% endmacro %}

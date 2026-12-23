@@ -25,6 +25,47 @@
   table.t.q tr.few td.m { color: #94a3b8; }
   table.t.q td.dx { white-space: normal; min-width: 180px; }
   table.t.q tr.grp td { text-align: left; font-family: 'Kanit'; font-weight: 600; color: var(--maroon); background: var(--rose-2); }
+  .q-view { display: inline-flex; margin: 0 0 14px; border: 1.5px solid var(--rose-b); border-radius: 99px; overflow: hidden; background: #fff; }
+  .q-view a { padding: 6px 20px; font: 500 15px 'Kanit'; color: var(--maroon); text-decoration: none; }
+  .q-view a.on { background: var(--red-d); color: #fff; }
+  .q-view a:focus-visible { outline: 3px solid #257de0; outline-offset: -3px; }
+  .viz { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; }
+  .viz + .viz, .ck-note + .viz { margin-top: 14px; }
+  .cg { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 14px; }
+  .cp { border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 12px; margin: 0; min-width: 0; }
+  .cp figcaption { font: 500 15px 'Kanit'; color: var(--maroon); margin-bottom: 6px; }
+  .cp svg { display: block; width: 100%; height: auto; }
+  .cp svg text { font: 11px 'Sarabun'; fill: #6b5454; }
+  .cp svg text.lb { font-weight: 700; font-size: 13px; fill: var(--ink); paint-order: stroke; stroke: #fff; stroke-width: 4px; stroke-linejoin: round; }
+  .cp .gl { stroke: #efe4e4; stroke-width: 1; }
+  .goal { stroke: #6b5454; stroke-width: 1.2; stroke-dasharray: 4 3; }
+  .cp .ln { fill: none; stroke: var(--s1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .cp .pt rect { fill: transparent; }
+  .cp .pt circle { fill: var(--s1); stroke: #fff; stroke-width: 2; }
+  .cp .pt:hover circle, .cp .pt:focus circle { r: 6; }
+  .cp .pt:focus { outline: none; }
+  .hb { display: grid; grid-template-columns: 46px minmax(0, 1fr) 52px; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
+  .hb .hl { line-height: 1.3; } .hb .hv { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hb small { display: block; font-weight: 400; font-size: 12px; color: #6b5454; }
+  .hb .ht { position: relative; display: block; height: 16px; border-left: 1px solid #cdbcbc; }
+  .hb .ht i { display: block; height: 100%; min-width: 2px; background: var(--s1); border-radius: 0 4px 4px 0; }
+  .hb .ht u { position: absolute; top: -4px; bottom: -4px; border-left: 1.5px dashed #6b5454; }
+  .hb.few .ht i { opacity: .4; } .hb.few .hv { color: #6b5454; font-weight: 400; }
+  .hb:hover .ht i, .hb:focus .ht i { filter: brightness(1.12); }
+  .hb:focus-visible, .hb i:focus-visible { outline: 2px solid var(--maroon); outline-offset: 2px; border-radius: 4px; }
+  .wb .hb { grid-template-columns: minmax(120px, 34%) minmax(0, 1fr) 72px; padding: 6px 0; }
+  .wb .hb .ht { height: 20px; }
+  .wb .hb.sum { border-top: 1.5px solid var(--rose-b); margin-top: 4px; font-weight: 700; }
+  .hb .ht.st { display: flex; gap: 2px; }
+  .hb .ht.st i { flex: none; border-radius: 0; } .hb .ht.st i:last-child { border-radius: 0 4px 4px 0; }
+  .viz i.s1 { background: var(--s1) !important; } .viz i.s2 { background: var(--s2) !important; }
+  .viz i.s3 { background: var(--s3) !important; } .viz i.s4 { background: var(--s4) !important; }
+  .lg { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; margin-bottom: 8px; }
+  .lg i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  #q-tip { position: fixed; z-index: 50; pointer-events: none; background: #fff; border: 1px solid var(--rose-b); border-radius: 10px;
+           box-shadow: 0 4px 16px #0002; padding: 7px 11px; font-size: 13px; max-width: 260px; }
+  #q-tip b { display: block; font: 600 16px 'Kanit'; color: var(--ink); }
+  @media (max-width: 600px) { .wb .hb { grid-template-columns: minmax(0, 1fr) 72px; } .wb .hb .hl { grid-column: 1 / -1; } }
   .recs-sum { font-size: 15px; margin: 0 0 12px; }
   .recs-sum b { font-family: 'Kanit'; font-weight: 600; color: #047857; }
   .recs-sum b.bad { color: var(--red-d); }
@@ -72,10 +113,13 @@
   <div class="block"><p>🔒 หน้านี้เปิดได้เฉพาะเครื่องในเครือข่ายของโรงพยาบาล</p></div>
   {% else %}
 
+  {% import "_quality_charts.html" as viz %}
+  {% set one_month %}<p class="ck-note">เลือกช่วงมากกว่า 1 เดือน เช่น {% for p in presets if 'ปีงบ' in p.label %}<a href="{{ url_for('quality_page', d1=p.d1, d2=p.d2, shift=shift, level=level, view='chart') }}">{{ p.label }}</a>{{ ' หรือ ' if not loop.last }}{% endfor %} เพื่อดูกราฟแนวโน้มรายเดือน</p>{% endset %}
   {% macro val(v, unit='') %}{% if v is none %}–{% else %}{{ v }}{{ unit }}{% endif %}{% endmacro %}
   {% macro num(v) %}{{ '{:,}'.format(v) }}{% endmacro %}
 
   <form class="toolbar ck-form" method="get" action="{{ url_for('quality_page') }}">
+    {% if view == 'chart' %}<input type="hidden" name="view" value="chart">{% endif %}
     <label>ตั้งแต่ <input type="date" name="d1" value="{{ d1 }}" required></label>
     <label>ถึง <input type="date" name="d2" value="{{ d2 }}" required></label>
     <select name="shift" aria-label="เวร">
@@ -87,10 +131,14 @@
     <label><input type="checkbox" name="cmp" value="1" {{ 'checked' if compare }}> เทียบปีก่อน</label>
     <button type="submit">ดูข้อมูล</button>
     <span class="presets">
-      {% for p in presets %}<a href="{{ url_for('quality_page', d1=p.d1, d2=p.d2, shift=shift, level=level, cmp='1' if compare else none) }}" class="{{ 'on' if p.d1 == d1 and p.d2 == d2 }}">{{ p.label }}</a>{% endfor %}
+      {% for p in presets %}<a href="{{ url_for('quality_page', d1=p.d1, d2=p.d2, shift=shift, level=level, cmp='1' if compare else none, view='chart' if view == 'chart' else none) }}" class="{{ 'on' if p.d1 == d1 and p.d2 == d2 }}">{{ p.label }}</a>{% endfor %}
     </span>
     <span class="asof">ข้อมูล ณ {{ q.generated_at }}</span>
   </form>
+
+  <div class="q-view" role="group" aria-label="มุมมอง">
+    {% for k, label in (('table', '📋 ตาราง'), ('chart', '📊 กราฟ')) %}<a href="{{ url_for('quality_page', d1=d1, d2=d2, shift=shift, level=level, cmp='1' if compare else none, view='chart' if k == 'chart' else none) }}" class="{{ 'on' if view == k }}"{% if view == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+  </div>
 
   {% if not q.total.n %}
   <div class="block"><p>ไม่มีผู้ป่วย ER ในช่วงที่เลือก</p></div>
@@ -129,6 +177,11 @@
 
   <section class="block">
     <header><span class="no">2</span><span class="t">ตามนโยบายกระทรวง — แยกระดับและรายเดือน</span></header>
+    {% if ch %}
+    <div class="viz">{{ viz.level_panels(ch.policy_levels) }}</div>
+    <p class="ck-note">ร้อยละที่ทันเวลาของแต่ละระดับ · เส้นประ = เป้า {{ q.advice.goal }}% ที่แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง · แท่งจาง = น้อยกว่า {{ refer_min }} ราย ยังไม่ควรสรุป</p>
+    <div class="viz">{% if ch.policy_months %}{{ viz.trend_panels(ch.policy_months) }}{% else %}{{ one_month }}{% endif %}</div>
+    {% else %}
     <div class="ck-tw"><table class="t q">
       <tr><th>ระดับ (เกณฑ์รอแพทย์)</th>{{ p_heads() }}</tr>
       {% for x in q.policy_levels %}<tr><td class="l">{% if x.level is not none %}<span class="lvl" style="background:{{ x.color }}">{{ x.level }}</span>{% endif %}{{ x.name }}{% if x.target %}<span class="sub">≤ {{ x.target }} นาที</span>{% endif %}</td>{{ p_cells(x) }}</tr>{% endfor %}
@@ -138,6 +191,7 @@
       <tr><th>เดือน</th>{{ p_heads() }}</tr>
       {% for m in q.policy_months %}<tr><td class="l">{{ m.label }}</td>{{ p_cells(m) }}</tr>{% endfor %}
     </table></div>
+    {% endif %}
   </section>
 
   {% if q.compare %}
@@ -187,27 +241,33 @@
 
   <section class="block">
     <header><span class="no">4</span><span class="t">รายเดือน (สูตร K-Chart)</span></header>
+    {% if ch %}<div class="viz">{% if ch.k_months %}{{ viz.trend_panels(ch.k_months) }}{% else %}{{ one_month }}{% endif %}</div>{% else %}
     <div class="ck-tw"><table class="t q">
       <tr><th>เดือน</th>{{ heads() }}</tr>
       {% for m in q.months %}<tr><td class="l">{{ m.label }}</td>{{ cells(m) }}</tr>{% endfor %}
     </table></div>
     <p class="ck-note">ตัวเล็กใต้ค่า = นาทีเฉลี่ย และจำนวนรายที่ใช้คิด (มีเวลาครบและไม่ย้อนกัน)</p>
+    {% endif %}
   </section>
 
   <section class="block">
     <header><span class="no">5</span><span class="t">แยกระดับความเร่งด่วน (สูตร K-Chart)</span></header>
+    {% if ch %}<div class="viz">{{ viz.level_panels(ch.k_levels) }}</div>{% else %}
     <div class="ck-tw"><table class="t q">
       <tr><th>ระดับ</th>{{ heads() }}</tr>
       {% for x in q.levels %}<tr><td class="l">{% if x.level is not none %}<span class="lvl" style="background:{{ x.color }}">{{ x.level }}</span>{% endif %}{{ x.name }}</td>{{ cells(x) }}</tr>{% endfor %}
     </table></div>
+    {% endif %}
   </section>
 
   <section class="block">
     <header><span class="no">6</span><span class="t">เวลาแต่ละขั้นตอน นับจากมาถึง</span></header>
+    {% if ch %}<div class="viz">{{ viz.bars(ch.steps, ' นาที') }}</div>{% else %}
     <div class="ck-tw"><table class="t q">
       <tr><th>ขั้นตอน</th><th>เฉลี่ย (นาที)</th><th>คิดจาก (ราย)</th><th>% ของผู้ป่วย</th></tr>
       {% for s in q.steps %}<tr><td class="l">{{ s.label }}</td><td>{{ val(s.avg) }}</td><td>{{ num(s.n) }}</td><td>{{ s.pct }}%</td></tr>{% endfor %}
     </table></div>
+    {% endif %}
     <p class="ck-note">Lab, X-ray และยา นับเฉพาะผู้ป่วยที่มีคำสั่งนั้น แต่ละขั้นจึงเป็นคนละกลุ่ม นำเวลามาลบกันไม่ได้</p>
   </section>
 
@@ -220,14 +280,16 @@
         {% for k, label, a, b in refer_steps %}<td class="m{{ ' slow' if x.slow == k }}">{{ val(x.steps[k]) }}</td>{% endfor %}
         <td class="m">{{ val(x.total) }}</td></tr>
     {% endmacro %}
+    {% if ch %}<div class="viz">{{ viz.refer_bars(ch.refer, refer_steps) }}</div>{% else %}
     <div class="ck-tw"><table class="t q">
       <tr><th>โรคหลัก</th><th>Refer<br>(ราย)</th><th>เวลาครบ<br>(ราย)</th>{% for k, label, a, b in refer_steps %}<th>{{ label }}<br>(นาที)</th>{% endfor %}<th>รวม<br>(นาที)</th></tr>
       {% for x in q.refer['items'] %}{{ r_row(x) }}{% endfor %}
       {{ r_row(q.refer.total, 'tot') }}
     </table></div>
+    {% endif %}
     <ul class="ck-note">
       <li><b>คิดเฉพาะรายที่เวลาครบทุกจุดและเรียงถูกลำดับ</b> ซึ่งต้องมีผล Lab ก่อนออกใบส่งต่อ — รายที่ส่งต่อโดยไม่รอ Lab จึงไม่อยู่ในค่าเฉลี่ย</li>
-      <li>ช่องที่เน้นสี = ขั้นที่ใช้เวลานานที่สุดของโรคนั้น · ตัวเลขสีเทา = เวลาครบไม่ถึง {{ refer_min }} ราย ยังไม่ควรสรุป ให้เลือกช่วงวันที่ยาวขึ้น</li>
+      <li>{% if ch %}ตัวเลขท้ายแท่ง = เวลารวมเฉลี่ย (นาที) · แท่งจาง{% else %}ช่องที่เน้นสี = ขั้นที่ใช้เวลานานที่สุดของโรคนั้น · ตัวเลขสีเทา{% endif %} = เวลาครบไม่ถึง {{ refer_min }} ราย ยังไม่ควรสรุป ให้เลือกช่วงวันที่ยาวขึ้น</li>
       <li>เวลาส่งต่อ = เวลาออกใบส่งต่อ ไม่ใช่เวลารถออก · คำสั่งแรก = เร็วสุดของ Lab / X-ray / ยา</li>
     </ul>
     {% endif %}
@@ -236,6 +298,8 @@
   <section class="block">
     <header><span class="no">8</span><span class="t">เรื่องที่ทำให้ตัวเลขไม่ครบ</span></header>
     {% set multi = q.months | length > 1 %}
+    {% if ch %}<div class="viz">{{ viz.bars(ch.issues, ' ราย') }}</div>
+    <p class="ck-note">ผู้ป่วยที่ติดอย่างน้อย 1 เรื่อง {{ num(q.any_issue.n) }} ราย ({{ q.any_issue.pct }}%)</p>{% else %}
     <div class="ck-tw"><table class="t q">
       <tr><th>เรื่อง</th><th>ราย</th><th>%</th>{% if multi %}{% for m in q.months %}<th>{{ m.label }}</th>{% endfor %}{% endif %}</tr>
       {% for i in q.issues %}
@@ -243,6 +307,7 @@
       {% endfor %}
       <tr class="tot"><td class="l">ผู้ป่วยที่ติดอย่างน้อย 1 เรื่อง</td><td>{{ num(q.any_issue.n) }}</td><td>{{ q.any_issue.pct }}%</td>{% if multi %}{% for v in q.any_issue.months %}<td>{{ num(v) }}</td>{% endfor %}{% endif %}</tr>
     </table></div>
+    {% endif %}
     <p class="ck-note">ผู้ป่วย 1 รายอาจติดหลายเรื่อง แถวบนรวมกันจึงมากกว่าแถวสุดท้ายได้</p>
   </section>
 
@@ -286,5 +351,23 @@
     <span>📞 ติดต่อ: {{ contact }}</span>
   </div>
 </div>
+{% if ch %}
+<div id="q-tip" hidden><b></b><span></span></div>
+<script>
+  (function () {
+    var t = document.getElementById('q-tip');
+    function show(el, x, y) {
+      t.firstChild.textContent = el.dataset.v; t.lastChild.textContent = el.dataset.l; t.hidden = false;
+      t.style.left = Math.max(6, Math.min(x + 14, innerWidth - t.offsetWidth - 6)) + 'px';
+      t.style.top = Math.max(6, y - t.offsetHeight - 12) + 'px';
+    }
+    function hit(e) { return e.target.closest ? e.target.closest('[data-v]') : null; }
+    document.addEventListener('pointermove', function (e) { var el = hit(e); if (el) show(el, e.clientX, e.clientY); else t.hidden = true; });
+    document.addEventListener('focusin', function (e) { var el = hit(e); if (el) { var r = el.getBoundingClientRect(); show(el, r.left + r.width / 2, r.top); } });
+    document.addEventListener('focusout', function () { t.hidden = true; });
+    document.addEventListener('scroll', function () { t.hidden = true; }, { passive: true });
+  })();
+</script>
+{% endif %}
 </body>
 </html>
