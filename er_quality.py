@@ -525,6 +525,81 @@ def _assemble(data, d1, d2, level="all"):
     return out
 
 
+# ---------------------------------------------------------------- มุมมองกราฟ
+
+CHART_X, CHART_Y = (46, 300), (12, 146)     # พื้นที่วาดใน viewBox 320 × 170
+
+
+def _nice(v):
+    """ขอบบนของแกนที่หารลงตัว (นาที / ราย)"""
+    return next((m for m in (10, 20, 40, 60, 80, 100, 120, 160, 200, 240, 300, 400, 600, 800, 1000, 1500) if v <= m), v)
+
+
+def _trend_panel(label, unit, points, goal=None):
+    """กราฟเส้นรายเดือน 1 ตัวชี้วัด · points = [(ชื่อเดือน, ค่า, จำนวนราย)] · เดือนที่ไม่มีค่า = เส้นขาด ไม่ลากข้าม"""
+    (x1, x2), (y1, y2) = CHART_X, CHART_Y
+    vals = [v for _, v, _ in points if v is not None]
+    top = 100 if unit == "%" else _nice(max(vals, default=10))
+    step = (x2 - x1) / max(len(points) - 1, 1)
+    ypos = lambda v: round(y2 - (y2 - y1) * v / top, 1)
+    every = 1 if len(points) <= 6 else 2 if len(points) <= 12 else -(-len(points) // 6)
+    last = max((i for i, p in enumerate(points) if p[1] is not None), default=None)
+    pts, lines, run = [], [], []
+    for i, (name, v, n) in enumerate(points):
+        x = round(x1 + step * i, 1)
+        pts.append({"x": x, "y": None if v is None else ypos(v), "v": v, "n": n, "label": name, "last": i == last,
+                    "show": (len(points) - 1 - i) % every == 0})
+        if v is None:
+            lines.append(run)
+            run = []
+        else:
+            run.append(f"{x},{ypos(v)}")
+    lines.append(run)
+    return {"label": label, "unit": unit, "pts": pts, "step": round(step, 1), "goal_y": None if goal is None else ypos(goal),
+            "lines": [" ".join(r) for r in lines if len(r) > 1],
+            "grid": [{"y": ypos(top * f), "label": f"{top * f:g}"} for f in (0, .5, 1)]}
+
+
+def _level_panel(label, unit, rows, goal=None):
+    """แท่งแยกระดับ 1 ตัวชี้วัด · rows = [(แถวระดับ, ค่า, จำนวนราย)]"""
+    top = 100 if unit == "%" else max((v for _, v, _ in rows if v is not None), default=0) or 1
+    return {"label": label, "unit": unit, "goal": goal,
+            "rows": [{"level": x["level"], "name": x["name"], "color": x["color"], "v": v, "n": n,
+                      "w": None if v is None else round(v * 100 / top, 1), "few": n < REFER_MIN} for x, v, n in rows]}
+
+
+def charts(r):
+    """ข้อมูลวาดกราฟจากผลของ build() — ไม่คำนวณตัวชี้วัดใหม่ ตัวเลขจึงตรงกับตารางเสมอ"""
+    span = lambda k, f="pct": lambda x: (x["spans"][k][f], x["spans"][k]["n"])
+    policy = [("พบแพทย์ทันเกณฑ์ของระดับ", "%", lambda x: (x["doc"]["pct"], x["doc"]["n"]))]
+    policy += [(f"{name} ≤ {t} นาที", "%", span(k)) for (k, t, _, _), name in zip(POLICY, ("รอแพทย์", "รอผล", "หลังได้ผล", "รวม"))]
+    kchart = [("เวลาใน ER เฉลี่ย (นาที)", " นาที", lambda x: (x["los"], x["los_n"]))]
+    kchart += [(f"ทัน {t} นาที", "%", span(k)) for k, t, _, _ in SPANS]
+    goal = lambda unit, on: GOAL_PCT if on and unit == "%" else None
+    level = lambda rows, defs, on: [_level_panel(lb, u, [(x, *f(x)) for x in rows], goal(u, on)) for lb, u, f in defs]
+    trend = lambda rows, defs, on: [_trend_panel(lb, u, [(x["label"], *f(x)) for x in rows], goal(u, on)) for lb, u, f in defs]
+    multi = len(r["months"]) > 1
+    smax = max((s["avg"] or 0 for s in r["steps"]), default=0) or 1
+    imax = max((i["n"] for i in r["issues"]), default=0) or 1
+    ref = [*r["refer"]["items"], {**r["refer"]["total"], "sum": True}]
+    rmax = max((x["total"] or 0 for x in ref), default=0) or 1
+    name = lambda x: f"{x['rank']}. {x['name']}" if x["rank"] else x["name"]
+    return {
+        "policy_levels": level(r["policy_levels"], policy, True), "k_levels": level(r["levels"], kchart, False),
+        "policy_months": trend(r["policy_months"], policy, True) if multi else None,
+        "k_months": trend(r["months"], kchart, False) if multi else None,
+        "steps": [{"label": s["label"], "v": s["avg"], "w": round((s["avg"] or 0) * 100 / smax, 1), "note": f"{s['n']:,} ราย"}
+                  for s in r["steps"]],
+        "issues": [{"label": i["label"], "v": i["n"], "w": round(i["n"] * 100 / imax, 1), "note": f"{i['pct']}%"}
+                   for i in sorted(r["issues"], key=lambda i: -i["n"]) if i["n"]],
+        "refer": {"rows": [{"label": name(x), "note": " · ".join(filter(None, [x["code"], f"{x['ok']:,} จาก {x['n']:,} ราย"])),
+                            "few": x["few"], "sum": x.get("sum"), "total": x["total"],
+                            "segs": [{"label": lb, "v": x["steps"][k], "w": round(x["steps"][k] * 100 / rmax, 2)}
+                                     for k, lb, _, _ in REFER_STEPS]} for x in ref if x["total"] is not None],
+                  "skipped": [f"{x['code'] or x['name']} ({x['n']:,} ราย)" for x in ref if x["total"] is None and x["n"]]},
+    }
+
+
 _cache = TTLCache(maxsize=16)
 
 
