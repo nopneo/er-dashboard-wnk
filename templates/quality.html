@@ -21,6 +21,9 @@
   table.t.q .lvl { margin-right: 6px; }
   ul.ck-note { margin: 12px 0 0; padding-left: 22px; color: var(--ink); }
   .ck-note + .ck-tw, .ck-note + .q-cards { margin-top: 12px; }
+  table.t.q tr:not(.tot) td.slow { font-weight: 700; color: var(--red-d); background: #fecaca; }
+  table.t.q tr.few td.m { color: #94a3b8; }
+  table.t.q td.dx { white-space: normal; min-width: 180px; }
   table.t.q tr.grp td { text-align: left; font-family: 'Kanit'; font-weight: 600; color: var(--maroon); background: var(--rose-2); }
 </style>
 </head>
@@ -192,7 +195,29 @@
   </section>
 
   <section class="block">
-    <header><span class="no">7</span><span class="t">เรื่องที่ทำให้ตัวเลขไม่ครบ</span></header>
+    <header><span class="no">7</span><span class="t">เวลาก่อน Refer แยกรายโรค</span></header>
+    {% if not q.refer.total.n %}<p class="ck-note">ไม่มีผู้ป่วย Refer ในช่วงที่เลือก</p>{% else %}
+    {% macro r_row(x, cls='') %}
+      <tr class="{{ cls }}{{ ' few' if x.few }}"><td class="l dx">{% if x.rank %}{{ x.rank }}. {% endif %}{{ x.name }}{% if x.code %}<span class="sub">{{ x.code }}</span>{% endif %}</td>
+        <td>{{ num(x.n) }}</td><td>{{ num(x.ok) }}</td>
+        {% for k, label, a, b in refer_steps %}<td class="m{{ ' slow' if x.slow == k }}">{{ val(x.steps[k]) }}</td>{% endfor %}
+        <td class="m">{{ val(x.total) }}</td></tr>
+    {% endmacro %}
+    <div class="ck-tw"><table class="t q">
+      <tr><th>โรคหลัก</th><th>Refer<br>(ราย)</th><th>เวลาครบ<br>(ราย)</th>{% for k, label, a, b in refer_steps %}<th>{{ label }}<br>(นาที)</th>{% endfor %}<th>รวม<br>(นาที)</th></tr>
+      {% for x in q.refer['items'] %}{{ r_row(x) }}{% endfor %}
+      {{ r_row(q.refer.total, 'tot') }}
+    </table></div>
+    <ul class="ck-note">
+      <li><b>คิดเฉพาะรายที่เวลาครบทุกจุดและเรียงถูกลำดับ</b> ซึ่งต้องมีผล Lab ก่อนออกใบส่งต่อ — รายที่ส่งต่อโดยไม่รอ Lab จึงไม่อยู่ในค่าเฉลี่ย</li>
+      <li>ช่องที่เน้นสี = ขั้นที่ใช้เวลานานที่สุดของโรคนั้น · ตัวเลขสีเทา = เวลาครบไม่ถึง {{ refer_min }} ราย ยังไม่ควรสรุป ให้เลือกช่วงวันที่ยาวขึ้น</li>
+      <li>เวลาส่งต่อ = เวลาออกใบส่งต่อ ไม่ใช่เวลารถออก · คำสั่งแรก = เร็วสุดของ Lab / X-ray / ยา</li>
+    </ul>
+    {% endif %}
+  </section>
+
+  <section class="block">
+    <header><span class="no">8</span><span class="t">เรื่องที่ทำให้ตัวเลขไม่ครบ</span></header>
     {% set multi = q.months | length > 1 %}
     <div class="ck-tw"><table class="t q">
       <tr><th>เรื่อง</th><th>ราย</th><th>%</th>{% if multi %}{% for m in q.months %}<th>{{ m.label }}</th>{% endfor %}{% endif %}</tr>

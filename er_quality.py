@@ -1,6 +1,6 @@
 """ER คุณภาพ (/quality) — เวลาใน ER และเกณฑ์ 20-70-30 นาที แยกเดือน / ระดับ / ขั้นตอน + ความครบของการลงเวลา
 
-สูตรตามชุดคำสั่ง SQL "งาน ER คุณภาพ" (ฉบับ 23 ธ.ค. 2569) ข้อ 4, 5, 6, 9 เพื่อให้เทียบกับ K-Chart ได้
+สูตรตามชุดคำสั่ง SQL "งาน ER คุณภาพ" (ฉบับ 23 ธ.ค. 2569) ข้อ 4, 5, 6, 8, 9 เพื่อให้เทียบกับ K-Chart ได้
 จึงตั้งใจให้ "ต่างจากหน้าแดชบอร์ด" 3 เรื่อง — อย่าแก้ให้เหมือนกัน:
   - เริ่มจับเวลาที่เปิด visit (ovst.vstdate + vsttime) ไม่ใช่เวลาเข้า ER
   - นับทุก visit ใน er_regist รวมที่ยังไม่คัดกรอง / ไม่ลงเวลาเข้า ER
@@ -77,6 +77,13 @@ ISSUES = [
 STEPS = [("m20", "เข้า ER"), ("lab", "สั่ง Lab"), ("labr", "ได้ผล Lab แรก"), ("xr", "สั่ง X-ray"),
          ("xe", "ถ่าย X-ray เสร็จ"), ("rx", "สั่งยา"), ("los", "ออกจาก ER")]
 ORDER_KEYS = ("lab", "labr", "xr", "xe")
+
+
+#: ขั้นก่อน Refer (ข้อ 8): (key, ชื่อ, จาก, ถึง) — ทุกขั้นคิดจากผู้ป่วยกลุ่มเดียวกัน (เวลาครบและเรียงถูก) จึงบวกกันได้เท่ากับเวลารวม
+REFER_STEPS = [("r1", "รอเข้า ER", "t0", "t_enter"), ("r2", "รอคำสั่งแรก", "t_enter", "t_first"),
+               ("r3", "รอผล Lab", "t_first", "t_res"), ("r4", "ตัดสินใจ / เตรียมส่ง", "t_res", "t_ref")]
+#: จำนวนโรคที่แสดง · เวลาครบน้อยกว่านี้ (ราย) = ยังไม่ควรสรุป
+REFER_TOP, REFER_MIN = 10, 5
 
 
 # ---------------------------------------------------------------- คำสั่ง SQL
@@ -219,7 +226,59 @@ def _policy_sql(d1, d2, shift):
       ) m group by ym, lvl, adm"""
 
 
+def _refer_sql(d1, d2, shift):
+    """ข้อ 8 — เวลาแต่ละขั้นก่อนออกใบส่งต่อ รวมต่อโรคหลักและระดับ (เฉพาะที่จำหน่ายแบบ Refer)"""
+    def first(table, ts, join=""):
+        return (f"(select min({ts}) from {table} x {join} where x.vn = e.vn "
+                f"and {ts} >= timestamp(o.vstdate, o.vsttime))")
+    sums = ", ".join(f"sum(if(ok, {_mins(a, b)}, 0)) {k}_s" for k, _, a, b in REFER_STEPS)
+    return f"""
+      select lvl, icd10, (select max(ifnull(nullif(c.tname, ''), c.name)) from icd101 c where c.code = m.icd10) name,
+        count(*) n, sum(ok) ok_n, {sums}
+      from (
+        select w.*, ifnull(t0 <= t_enter and t_enter <= t_first and t_first <= t_res and t_res <= t_ref
+          and {_mins('t0', 't_ref')} <= {MAX_M}, 0) ok
+        from (
+          select v.*, least(coalesce(lab, xr, rx), coalesce(xr, lab, rx), coalesce(rx, lab, xr)) t_first,
+            (select max(timestamp(report_date, report_time)) from lab_head x where x.vn = v.vn
+              and timestamp(report_date, report_time) between t0 and t_ref) t_res
+          from (
+            select e.vn, e.er_emergency_level_id lvl, timestamp(o.vstdate, o.vsttime) t0, e.enter_er_time t_enter,
+              ifnull((select min(g.icd10) from ovstdiag g where g.vn = e.vn and g.diagtype = %(pdx)s), '') icd10,
+              (select min(timestamp(r.refer_date, r.refer_time)) from referout r where r.vn = e.vn) t_ref,
+              {first("lab_head", _LAB_T)} lab, {first("xray_report", _XR_T)} xr,
+              {first("opitemrece", "timestamp(x.rxdate, x.rxtime)", "join drugitems g on g.icode = x.icode")} rx
+            from er_regist e join ovst o on o.vn = e.vn join er_dch_type d on d.er_dch_type = e.er_dch_type
+            {_where(d1, d2, shift)} and d.er_flag in %(fl_refer)s {_ONCE}
+          ) v {_ONCE}
+        ) w {_ONCE}
+      ) m group by lvl, icd10"""
+
+
 # ---------------------------------------------------------------- รวมผล
+
+def _refer(rows):
+    """10 โรคที่ Refer มากสุด + อื่น ๆ + ยังไม่ลงโรคหลัก (ไม่จัดอันดับ) + รวม · slow = ขั้นที่ใช้เวลานานสุด"""
+    def pack(rs, code, name, rank=None):
+        t = lambda k: sum(num(r.get(k)) for r in rs)
+        ok = t("ok_n")
+        steps = {k: round(t(f"{k}_s") / ok, 1) if ok else None for k, *_ in REFER_STEPS}
+        return {"rank": rank, "code": code, "name": name, "n": t("n"), "ok": ok, "few": ok < REFER_MIN, "steps": steps,
+                "total": round(sum(t(f"{k}_s") for k, *_ in REFER_STEPS) / ok, 1) if ok else None,
+                "slow": max(steps, key=steps.get) if ok >= REFER_MIN else None}
+    by = {}
+    for r in rows:
+        by.setdefault(r["icd10"] or "", []).append(r)
+    blank = by.pop("", [])
+    ranked = sorted(by.items(), key=lambda x: (-sum(num(r["n"]) for r in x[1]), x[0]))
+    items = [pack(rs, code, rs[0]["name"] or code, i) for i, (code, rs) in enumerate(ranked[:REFER_TOP], 1)]
+    rest = ranked[REFER_TOP:]
+    if rest:
+        items.append(pack([r for _, rs in rest for r in rs], None, f"อื่น ๆ ({len(rest)} โรค)"))
+    if blank:
+        items.append(pack(blank, None, "ยังไม่ลงโรคหลัก"))
+    return {"items": items, "total": pack(rows, None, "รวมทุกโรค")}
+
 
 def _spans(t, n, defs):
     """ร้อยละที่ทัน / นาทีเฉลี่ย / จำนวนที่ใช้คิด ของแต่ละช่วง · t = ฟังก์ชันรวมยอดของคอลัมน์"""
@@ -290,11 +349,11 @@ def _month_spans(d1, d2):
 
 
 def _load(d1, d2, shift):
-    """แถวรวมต่อเดือน × ระดับ (core, orders, policy) — ทุกระดับ จึงเปลี่ยนตัวเลือกระดับได้โดยไม่ต้องถามฐานใหม่"""
+    """แถวรวมต่อเดือน × ระดับ (core, orders, policy) และต่อโรค × ระดับ (refer) — ทุกระดับ จึงเปลี่ยนตัวเลือกระดับได้โดยไม่ต้องถามฐานใหม่"""
     spans = _month_spans(d1, d2)
     with ThreadPoolExecutor(max_workers=3) as ex:
         jobs = [[ex.submit(fetch, make(a, b, shift), P) for a, b in spans]
-                for make in (_core_sql, _orders_sql, _policy_sql)]
+                for make in (_core_sql, _orders_sql, _policy_sql, _refer_sql)]
         return tuple([r for f in fs for r in f.result()] for fs in jobs)
 
 
@@ -332,7 +391,7 @@ def _compute(d1, d2, shift, level="all"):
 
 
 def _assemble(data, d1, d2, level="all"):
-    rows, orders, policy = _pick(data, level)
+    rows, orders, policy, refer = _pick(data, level)
     total = _summary(rows)
     n = total["n"]
     months = sorted({r["ym"] for r in rows})
@@ -350,6 +409,7 @@ def _assemble(data, d1, d2, level="all"):
     return {
         "total": total,
         "policy": p_total,
+        "refer": _refer(refer),
         "policy_months": [{"label": _month_label(ym), **_policy([r for r in policy if r["ym"] == ym])} for ym in months],
         "policy_levels": [{"level": lv, "name": queries.LEVEL_NAME.get(lv, "ไม่ระบุระดับ" if lv is None else ""),
                            "color": queries.LEVEL_COLOR.get(lv, "#94a3b8"),
