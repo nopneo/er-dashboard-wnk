@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>ER คุณภาพ — {{ hospital }}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ css_v }}">
+<link rel="icon" type="image/png" sizes="32x32" href="{{ url_for('static', filename='icon/favicon-32.png') }}">
+<meta name="theme-color" content="#b91c1c">
+<style>
+  .q-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; }
+  .q-card { background: var(--rose-2); border: 1.5px solid var(--rose-b); border-radius: 18px; padding: 12px 16px; }
+  .q-card .l { font-family: 'Kanit'; font-weight: 500; font-size: 15px; color: var(--maroon); }
+  .q-card .v { font-family: 'Kanit'; font-weight: 700; font-size: 34px; line-height: 1.2; color: var(--red-d); }
+  .q-card .v small { font-size: 16px; font-weight: 500; }
+  .q-card .s { font-size: 13px; color: var(--ink); line-height: 1.45; }
+  table.t.q td, table.t.q th { text-align: right; padding: 7px 10px; height: auto; white-space: nowrap; }
+  table.t.q td.l, table.t.q th:first-child { text-align: left; }
+  table.t.q td .sub { font-size: 12px; line-height: 1.3; }
+  table.t.q .lvl { margin-right: 6px; }
+</style>
+</head>
+<body class="ck-page">
+{% if not lan_only and not data_audited %}
+<div class="audit-bar" data-audit-key="er-audited:{{ hospital }}"><div>
+  ⚠ <b>ตัวเลขยังไม่ได้ตรวจกับข้อมูลของโรงพยาบาลนี้</b>
+  {% if check_allowed %}— เปิด <a href="{{ url_for('check_page') }}">ตรวจข้อมูลก่อนใช้</a> ก่อนนำตัวเลขไปใช้{% endif %}
+</div></div>
+<script>
+  (function () {
+    var bar = document.currentScript.previousElementSibling;
+    try { if (localStorage.getItem(bar.dataset.auditKey)) bar.remove(); } catch (e) {}
+  })();
+</script>
+{% endif %}
+<div class="sheet">
+
+  <div class="ck-head">
+    <a class="ck-back" href="{{ url_for('dashboard') }}">‹ กลับแดชบอร์ด</a>
+    <div>
+      <div class="ck-ttl">ER คุณภาพ — เวลาใน ER และเกณฑ์ 20-70-30</div>
+      <div class="ck-sub">{{ hospital }}{% if not lan_only %} · {{ q.period_label }}{% if shift != 'all' %} · {{ shifts[shift] }}{% endif %}{% endif %}</div>
+    </div>
+  </div>
+
+  {% if lan_only %}
+  <div class="block"><p>🔒 หน้านี้เปิดได้เฉพาะเครื่องในเครือข่ายของโรงพยาบาล</p></div>
+  {% else %}
+
+  {% macro val(v, unit='') %}{% if v is none %}–{% else %}{{ v }}{{ unit }}{% endif %}{% endmacro %}
+  {% macro num(v) %}{{ '{:,}'.format(v) }}{% endmacro %}
+
+  <form class="toolbar ck-form" method="get" action="{{ url_for('quality_page') }}">
+    <label>ตั้งแต่ <input type="date" name="d1" value="{{ d1 }}" required></label>
+    <label>ถึง <input type="date" name="d2" value="{{ d2 }}" required></label>
+    <select name="shift" aria-label="เวร">
+      {% for k, v in shifts.items() %}<option value="{{ k }}" {{ 'selected' if shift == k }}>{{ v }}</option>{% endfor %}
+    </select>
+    <button type="submit">ดูข้อมูล</button>
+    <span class="presets">
+      {% for p in presets %}<a href="{{ url_for('quality_page', d1=p.d1, d2=p.d2, shift=shift) }}" class="{{ 'on' if p.d1 == d1 and p.d2 == d2 }}">{{ p.label }}</a>{% endfor %}
+    </span>
+    <span class="asof">ข้อมูล ณ {{ q.generated_at }}</span>
+  </form>
+
+  {% if not q.total.n %}
+  <div class="block"><p>ไม่มีผู้ป่วย ER ในช่วงที่เลือก</p></div>
+  {% else %}
+
+  {% if q.notes %}
+  <div class="audit-sum bad">
+    <div class="h">⚠ อ่านก่อนใช้ตัวเลข</div>
+    <ul>{% for x in q.notes %}<li>{{ x }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  <section class="block">
+    <header><span class="no">1</span><span class="t">ภาพรวม</span></header>
+    <div class="q-cards">
+      <div class="q-card"><div class="l">ผู้ป่วย ER</div><div class="v">{{ num(q.total.n) }} <small>ราย</small></div>
+        <div class="s">ทุก visit รวมที่ยังไม่คัดกรอง</div></div>
+      <div class="q-card"><div class="l">เวลาใน ER เฉลี่ย</div><div class="v">{{ val(q.total.los) }} <small>นาที</small></div>
+        <div class="s">คิดจาก {{ num(q.total.los_n) }} ราย ({{ q.total.los_cover }}%)</div></div>
+      {% for k, target, mx, desc in span_defs %}{% set s = q.total.spans[k] %}
+      <div class="q-card"><div class="l">ทัน {{ target }} นาที</div><div class="v">{{ val(s.pct, '%') }}</div>
+        <div class="s">{{ desc }}<br>คิดจาก {{ num(s.n) }} ราย ({{ s.cover }}%)</div></div>
+      {% endfor %}
+    </div>
+  </section>
+
+  {% macro cells(x) %}
+        <td>{{ num(x.n) }}</td>
+        <td>{{ val(x.los) }}<span class="sub">{{ num(x.los_n) }} ราย · {{ x.los_cover }}%</span></td>
+        {% for k, target, mx, desc in span_defs %}{% set s = x.spans[k] %}
+        <td>{{ val(s.pct, '%') }}<span class="sub">{{ num(s.n) }} ราย</span></td>
+        {% endfor %}
+  {% endmacro %}
+  {% macro heads() %}<th>ผู้ป่วย</th><th>เวลาใน ER (นาที)</th>{% for k, target, mx, desc in span_defs %}<th>ทัน {{ target }} นาที</th>{% endfor %}{% endmacro %}
+
+  <section class="block">
+    <header><span class="no">2</span><span class="t">รายเดือน</span></header>
+    <div class="ck-tw"><table class="t q">
+      <tr><th>เดือน</th>{{ heads() }}</tr>
+      {% for m in q.months %}<tr><td class="l">{{ m.label }}</td>{{ cells(m) }}</tr>{% endfor %}
+    </table></div>
+    <p class="ck-note">ตัวเล็กใต้ค่า = จำนวนรายที่ใช้คิด (มีเวลาครบและไม่ย้อนกัน)</p>
+  </section>
+
+  <section class="block">
+    <header><span class="no">3</span><span class="t">แยกระดับความเร่งด่วน</span></header>
+    <div class="ck-tw"><table class="t q">
+      <tr><th>ระดับ</th>{{ heads() }}</tr>
+      {% for x in q.levels %}<tr><td class="l">{% if x.level is not none %}<span class="lvl" style="background:{{ x.color }}">{{ x.level }}</span>{% endif %}{{ x.name }}</td>{{ cells(x) }}</tr>{% endfor %}
+    </table></div>
+  </section>
+
+  <section class="block">
+    <header><span class="no">4</span><span class="t">เวลาแต่ละขั้นตอน นับจากมาถึง</span></header>
+    <div class="ck-tw"><table class="t q">
+      <tr><th>ขั้นตอน</th><th>เฉลี่ย (นาที)</th><th>คิดจาก (ราย)</th><th>% ของผู้ป่วย</th></tr>
+      {% for s in q.steps %}<tr><td class="l">{{ s.label }}</td><td>{{ val(s.avg) }}</td><td>{{ num(s.n) }}</td><td>{{ s.pct }}%</td></tr>{% endfor %}
+    </table></div>
+    <p class="ck-note">Lab, X-ray และยา นับเฉพาะผู้ป่วยที่มีคำสั่งนั้น แต่ละขั้นจึงเป็นคนละกลุ่ม นำเวลามาลบกันไม่ได้</p>
+  </section>
+
+  <section class="block">
+    <header><span class="no">5</span><span class="t">เรื่องที่ทำให้ตัวเลขไม่ครบ</span></header>
+    {% set multi = q.months | length > 1 %}
+    <div class="ck-tw"><table class="t q">
+      <tr><th>เรื่อง</th><th>ราย</th><th>%</th>{% if multi %}{% for m in q.months %}<th>{{ m.label }}</th>{% endfor %}{% endif %}</tr>
+      {% for i in q.issues %}
+      <tr><td class="l">{{ i.label }}</td><td>{{ num(i.n) }}</td><td>{{ i.pct }}%</td>{% if multi %}{% for v in i.months %}<td>{{ num(v) }}</td>{% endfor %}{% endif %}</tr>
+      {% endfor %}
+      <tr class="tot"><td class="l">ผู้ป่วยที่ติดอย่างน้อย 1 เรื่อง</td><td>{{ num(q.any_issue.n) }}</td><td>{{ q.any_issue.pct }}%</td>{% if multi %}{% for v in q.any_issue.months %}<td>{{ num(v) }}</td>{% endfor %}{% endif %}</tr>
+    </table></div>
+    <p class="ck-note">ผู้ป่วย 1 รายอาจติดหลายเรื่อง แถวบนรวมกันจึงมากกว่าแถวสุดท้ายได้</p>
+  </section>
+  {% endif %}
+
+  <section class="block">
+    <header><span class="no">?</span><span class="t">ทำไมไม่ตรงกับหน้าแดชบอร์ด</span></header>
+    <p class="ck-note">หน้านี้ใช้สูตรของชุดรายงาน “งาน ER คุณภาพ” เพื่อให้เทียบกับ K-Chart ได้ จึงนับต่างจากแดชบอร์ดโดยตั้งใจ</p>
+    <div class="ck-tw"><table class="t ck">
+      <tr><th>เรื่อง</th><th>หน้านี้</th><th>แดชบอร์ด</th></tr>
+      <tr><td class="l">เริ่มจับเวลา</td><td>เปิด visit</td><td>เข้า ER</td></tr>
+      <tr><td class="l">ผู้ป่วยที่นับ</td><td>ทุก visit ER{% if shift != 'all' %} ที่มีเวลาเข้า ER (เพราะเลือกเวร){% endif %}</td><td>เฉพาะที่คัดกรองแล้ว</td></tr>
+      <tr><td class="l">การจำหน่าย</td><td>ช่อง <code>er_flag</code> — ปฏิเสธการรักษา / หนีกลับ อาจนับเป็นกลับบ้าน</td><td>แยกตามรหัสจำหน่าย</td></tr>
+      <tr><td class="l">เวลาออกจาก ER</td><td><code>leave_datetime</code> ถ้าไม่มีใช้เวลาห้องยา (<code>{{ pharmacy_col }}</code>) / Admit / ออกใบส่งต่อ</td><td>Admit / ส่งต่อ เท่านั้น</td></tr>
+    </table></div>
+  </section>
+  {% endif %}
+
+  <div class="appinfo">
+    <span><b>ER Dashboard</b> เวอร์ชัน {{ version }}</span>
+    <span>📞 ติดต่อ: {{ contact }}</span>
+  </div>
+</div>
+</body>
+</html>

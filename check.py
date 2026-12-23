@@ -6,6 +6,7 @@
     ชื่อของรหัสที่ใช้ % ของ visit ER และรหัสอื่นที่ชื่อตรงกลุ่ม (เสนอค่า env ให้)
   - แผนก ER (ER_DEPCODE) มีจริงและชื่อเป็นห้องฉุกเฉิน · ระดับความเร่งด่วน 1–5
   - ความครบของข้อมูลใน er_regist และแหล่งเวลาพบแพทย์ (เสนอคอลัมน์ service_time ถ้าคอลัมน์ที่ใช้ไม่มีข้อมูล)
+  - ER คุณภาพ (/quality): er_dch_type.er_flag · คอลัมน์เวลาห้องยา · ที่มาของเวลาเข้า/ออก ER
   - Fast track: ICD-10 ของแต่ละกลุ่ม · หัตถการ ER ที่ผูก ICD-9 ของ ECG / CPR / Defib · ยาละลายลิ่มเลือด · GCS
 แสดงเฉพาะจำนวนนับและชื่อรหัส ไม่มีข้อมูลรายคน
 """
@@ -13,6 +14,7 @@
 import os
 import re
 
+import er_quality
 import nurse_report
 import queries
 from db import fetch, fetch_one, num
@@ -478,6 +480,82 @@ def _ft_gcs(a):
             "impact": "บล็อก 21 แบ่งความรุนแรง", "status": _status(False, bool(n) and p < TIME_WARN_PCT)}
 
 
+# ---- ER คุณภาพ (/quality) — ใช้ er_flag และเวลาห้องยา ซึ่งหน้าแดชบอร์ดไม่ได้ใช้
+
+PHARM_NAME = re.compile(r"ยา|เภสัช|pharm|drug", re.I)
+_FLAG_LABEL = {"home": "กลับบ้าน", "admit": "Admit", "refer": "Refer"}
+
+
+def _q_flags(a):
+    """er_dch_type.er_flag ของรหัสที่แอปรู้จัก (ER_DCH_*) ต้องเป็นกลุ่มเดียวกัน — ว่างหรือผิด = /quality คำนวณเวลาออกไม่ได้"""
+    rows = fetch(f"select e.er_dch_type code, d.er_flag flag, count(*) n from er_regist e "
+                 f"left join er_dch_type d on d.er_dch_type = e.er_dch_type {W_ER} and e.er_dch_type is not null "
+                 "group by e.er_dch_type, d.er_flag", a)
+    names = _lookup("er_dch_type", "er_dch_type")
+    total = sum(num(r["n"]) for r in rows)
+    wrong, blank, as_home, wrong_n = [], [], [], 0
+    for r in sorted(rows, key=lambda r: -num(r["n"])):
+        code, flag, n = int(num(r["code"], -1)), str(r["flag"] or "").strip(), num(r["n"])
+        label = f"{code} {names.get(str(code), '')}".strip() + f" = {flag or '(ว่าง)'} ({n:,} ราย)"
+        want = next((k for k in er_quality.FLAG if code in queries.DCH[k]), None)
+        if want and flag not in er_quality.FLAG[want]:
+            wrong.append(label + f" ควรเป็น {'/'.join(er_quality.FLAG[want])}")
+            wrong_n += n
+        elif not flag:
+            blank.append(label)
+        elif flag in er_quality.FLAG["home"] and code in queries.DCH["refuse"] + queries.DCH["escape"]:
+            as_home.append(label)
+    found = ("ไม่ตรง: " + ", ".join(wrong) if wrong else "ตรงกับรหัสจำหน่ายที่ใช้" if total else "ไม่มีข้อมูลในช่วงที่ตรวจ")
+    if blank:
+        found += " · er_flag ว่าง: " + ", ".join(blank)
+    if as_home:
+        found += " · นับเป็นกลับบ้านในหน้า ER คุณภาพ: " + ", ".join(as_home)
+    return {"label": "ธงการจำหน่าย (er_dch_type.er_flag)", "env": "ER_FLAG_HOME / _ADMIT / _REFER",
+            "assume": ", ".join(f"{'/'.join(v)} {_FLAG_LABEL[k]}" for k, v in er_quality.FLAG.items()), "found": found,
+            "impact": "ER คุณภาพ (เวลาใน ER, 70, 30)",
+            "fix": "ตั้ง er_flag ใน HOSxP ให้ตรง หรือตั้ง env ตามค่าที่ รพ. ใช้" if wrong or blank else None,
+            "status": _status(queries._pct(wrong_n, total) >= WARN_PCT, bool(wrong or blank))}
+
+
+def _q_pharmacy(a, cols):
+    """คอลัมน์เวลาห้องยา (ER_ST_PHARMACY_COL) — ดูจากแผนกที่กด (ชื่อแผนกเติมไว้แล้วโดย _st_audit)"""
+    col = er_quality.ST_PHARMACY
+    r = fetch_one(f"select count(*) n, sum(s.{col} is not null) k from er_regist e "
+                  "join er_dch_type d on d.er_dch_type = e.er_dch_type and d.er_flag in %(fl_home)s "
+                  f"left join service_time s on s.vn = e.vn {W_ER}", {**a, **er_quality.P}) or {}
+    n, pct = num(r.get("n")), queries._pct(num(r.get("k")), num(r.get("n")))
+    top = lambda c: c["deps"][0] if c["deps"] else None
+    is_pharm = lambda c: bool(top(c)) and bool(PHARM_NAME.search(top(c).get("name") or ""))
+    cur = next((c for c in cols if c["col"] == col), {"col": col, "pct": 0.0, "deps": []})
+    best = None if is_pharm(cur) else max((c for c in cols if c["n"] and is_pharm(c)), key=lambda c: c["pct"], default=None)
+    found = f"ผู้ป่วยกลับบ้านมีเวลานี้ {pct}%"
+    if top(cur):
+        found += f" · กดจาก {top(cur)['code']} {top(cur).get('name', '')} มากที่สุด ({top(cur)['pct']:g}%)"
+    if best:
+        found += f" · {best['col']} กดจาก {top(best)['name']}"
+    return {"label": "คอลัมน์เวลาห้องยา (service_time)", "env": "ER_ST_PHARMACY_COL", "assume": col, "found": found,
+            "impact": "ER คุณภาพ (เวลาใน ER, 30)",
+            "fix": f"ER_ST_PHARMACY_COL={best['col']} (ตรวจกับการทำงานจริงก่อน)" if best else
+                   "ดูตารางคอลัมน์ service_time ด้านล่าง ว่าคอลัมน์ไหนห้องยาเป็นผู้กด" if n and not is_pharm(cur) else None,
+            "status": _status(bool(n) and not pct, bool(n) and not is_pharm(cur) or pct < 100 - TIME_WARN_PCT and bool(n))}
+
+
+def _q_times(a):
+    """เวลาเข้า ER ที่เท่ากับเวลาเปิด visit พอดี (อาจเป็นค่าที่ระบบเติม) และเวลาออกที่ลงไว้จริง"""
+    r = fetch_one("select count(*) n, sum(e.enter_er_time = timestamp(o.vstdate, o.vsttime)) same_t, "
+                  f"sum(e.leave_datetime is not null) lv from er_regist e join ovst o on o.vn = e.vn {W_ER}", a) or {}
+    n = num(r.get("n"))
+    same, lv = queries._pct(num(r.get("same_t")), n), queries._pct(num(r.get("lv")), n)
+    return [
+        {"label": "เวลาเข้า ER เทียบเวลาเปิด visit", "env": None, "assume": "enter_er_time เป็นเวลาที่ลงจริง",
+         "found": f"ตรงกันพอดี {same}%" + (" — อาจเป็นค่าที่ระบบเติมให้" if same > er_quality.SAME_WARN else ""),
+         "impact": "ER คุณภาพ (ทัน 20 นาทีอาจสูงเกินจริง)", "fix": None,
+         "status": _status(False, same > er_quality.SAME_WARN)},
+        {"label": "เวลาออกจาก ER (leave_datetime)", "env": None, "assume": "มี = ใช้ก่อนเวลาอื่น",
+         "found": f"มีข้อมูล {lv}%" + (" — ใช้เวลาห้องยา / Admit / ส่งต่อแทน" if not lv else ""),
+         "impact": "ER คุณภาพ (เวลาใน ER)", "fix": None, "status": _status(False, bool(n) and lv < TIME_WARN_PCT)}]
+
+
 def audit(d1, d2):
     """Data Audit ทั้งหมด + สรุปเรื่องที่ควรแก้ (ใช้ทั้งหน้า /check และ setup_check.py)"""
     a = _args(d1, d2)
@@ -514,7 +592,9 @@ def audit(d1, d2):
     codes.append(res["st"])
     codes += res["providers"].get("summary", []) if "error" not in res["providers"] else []
     for label, fn in (("Fast track (ICD-10)", _ft_icd), ("Fast track (หัตถการ ER)", _ft_oper),
-                      ("ยาละลายลิ่มเลือด", lambda x: [_ft_lytic(x)]), ("GCS", lambda x: [_ft_gcs(x)])):
+                      ("ยาละลายลิ่มเลือด", lambda x: [_ft_lytic(x)]), ("GCS", lambda x: [_ft_gcs(x)]),
+                      ("ธงการจำหน่าย (er_dch_type.er_flag)", lambda x: [_q_flags(x)]),
+                      ("คอลัมน์เวลาห้องยา", lambda x: [_q_pharmacy(x, res["st_cols"])]), ("เวลาเข้า / ออก ER", _q_times)):
         r = _safe(fn, a)
         codes += r if isinstance(r, list) else [{"label": label, **r}]
     res["codes"] = codes

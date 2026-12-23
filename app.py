@@ -32,6 +32,7 @@ from werkzeug.security import check_password_hash
 import cases
 import check
 import db
+import er_quality
 import nurse_report
 import privacy
 import queries
@@ -67,7 +68,7 @@ class PrefixMiddleware:
 app = Flask(__name__)
 app.wsgi_app = PrefixMiddleware(app.wsgi_app)
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 ICON_VERSION = "1"
 DEV_CONTACT = "นายเผด็จชัย สิงหล โรงพยาบาลวังน้ำเขียว"
 
@@ -534,7 +535,7 @@ def _check_allowed():
 def _audit_flags():
     # ผู้ดูแลตรวจข้อมูลที่หน้า /check แล้ว → ไม่ต้องแสดงแถบเตือนบนแดชบอร์ด
     return {"data_audited": os.getenv("ER_DATA_AUDITED", "0") == "1", "check_allowed": _check_allowed(),
-            "cases_allowed": _cases_available() and _from_lan()}
+            "cases_allowed": _cases_available() and _from_lan(), "quality_allowed": _from_lan()}
 
 
 # ---- รายชื่อเคสสำหรับทบทวน (/cases/<kind>) — มี HN และชื่อผู้ป่วย (นามสกุลตัดบางส่วน)
@@ -584,6 +585,24 @@ def cases_page(kind):
     resp.headers["Cache-Control"] = "no-store"          # ข้อมูลส่วนบุคคล — ห้ามเก็บใน cache ของเบราว์เซอร์/proxy
     resp.headers["X-Robots-Tag"] = "noindex"
     return resp
+
+
+def _quality_presets():
+    m1 = date.today().replace(day=1)
+    last = m1 - timedelta(days=1)
+    return [{"label": "เดือนนี้", "d1": m1.isoformat(), "d2": date.today().isoformat()},
+            {"label": "เดือนที่แล้ว", "d1": last.replace(day=1).isoformat(), "d2": last.isoformat()}] + _fy_presets(years=2)
+
+
+@app.route("/quality")
+def quality_page():
+    """ER คุณภาพ (เวลาใน ER · 20-70-30 · ความครบของเวลา) — เฉพาะจำนวนนับ แต่แยกระดับ/เรื่องจนช่องเล็กได้ จึงเปิดเฉพาะ LAN"""
+    if not _from_lan() or request.args.get("public") == "1":
+        return render_template("quality.html", lan_only=True), 403
+    d1, d2, shift = _params()
+    return render_template("quality.html", q=er_quality.build(d1, d2, shift), d1=d1, d2=d2, shift=shift,
+                           shifts=queries.SHIFTS, presets=_quality_presets(), pharmacy_col=er_quality.ST_PHARMACY,
+                           span_defs=er_quality.SPANS, lan_only=False)
 
 
 @app.route("/check")

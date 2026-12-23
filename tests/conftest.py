@@ -20,6 +20,7 @@ def fake_db(monkeypatch):
     """แทน fetch ทุกโมดูล: ประกอบ SQL ด้วย db._bind (จับ % ที่ไม่ได้ escape / พารามิเตอร์หาย)
     แล้วคืนผลว่าง · คืน list ของ (sql, args, sql ที่แทนค่าแล้ว) ให้ test ตรวจ"""
     import check
+    import er_quality
     import nurse_report
     import queries
 
@@ -38,9 +39,11 @@ def fake_db(monkeypatch):
         monkeypatch.setattr(mod, "fetch", fetch)
         monkeypatch.setattr(mod, "fetch_one", fetch_one)
     monkeypatch.setattr(nurse_report, "fetch", fetch)
+    monkeypatch.setattr(er_quality, "fetch", fetch)
     monkeypatch.setattr(db, "fetch", fetch)
     monkeypatch.setattr(db, "fetch_one", fetch_one)
     monkeypatch.setattr(queries, "CACHE_TTL", 0)
     nurse_report._cache._data.clear()
+    er_quality._cache._data.clear()
     queries._vmemo.clear()
     return calls

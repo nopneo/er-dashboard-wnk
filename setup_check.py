@@ -27,7 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TABLES = ["er_regist", "er_emergency_type", "ovst", "ovstdiag", "icd101", "patient", "service_time",
           "lab_head", "xray_report", "opitemrece", "drugitems", "referout", "hospcode", "ipt",
           "kskdepartment", "opdscreen", "doctor", "holiday"]
-#: ไม่มีก็ใช้งานได้ (ชื่อ รพ. ตั้งด้วย ER_HOSPITAL_NAME ได้ / หน้า /check ใช้แสดงชื่อรหัสประกอบ)
+#: ไม่มีก็ใช้งานได้ ยกเว้นหน้า ER คุณภาพ (/quality) ที่ต้องใช้ er_dch_type (ชื่อ รพ. ตั้งด้วย ER_HOSPITAL_NAME ได้ / หน้า /check ใช้แสดงชื่อรหัสประกอบ)
 TABLES_OPTIONAL = ["opdconfig", "ovstist", "er_dch_type", "er_pt_type", "er_emergency_level", "diagtype",
                    "provider_type"]
 #: สิทธิ์ที่บัญชีอ่านอย่างเดียวมีได้
