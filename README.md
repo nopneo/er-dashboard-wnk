@@ -4,7 +4,7 @@
 > ดาวน์โหลดชุดติดตั้ง: [Releases](https://github.com/nopneo/er-dashboard-wnk/releases/latest) · สรุปขั้นตอน: [INSTALL.md](INSTALL.md) ·
 > ความปลอดภัย: [SECURITY.md](SECURITY.md) · การเปลี่ยนแปลง: [CHANGELOG.md](CHANGELOG.md)
 
-รายงานอินโฟกราฟิก 18 บล็อก ดึงข้อมูลสดจาก HOSxP (MariaDB `hos`) โทนแดง/ชมพู หน้าตาชุดเดียวกับ
+รายงานอินโฟกราฟิก 22 บล็อก ดึงข้อมูลสดจาก HOSxP (MariaDB `hos`) โทนแดง/ชมพู หน้าตาชุดเดียวกับ
 [IPD Dashboard](https://github.com/nopneo/ipd-dashboard-wnk)
 ใช้ได้ทั้งเป็น **เว็บ live** (เปิดจากมือถือได้ เพิ่มลงหน้าจอโฮมเป็นไอคอนแอป) และ **กดส่งออกเป็น JPG / PNG / PDF**
 พร้อมรายงาน **พยาบาลตรวจแทนแพทย์ 16:00–20:00 น.** (มีรหัสเข้าดู, ส่งออก Excel)

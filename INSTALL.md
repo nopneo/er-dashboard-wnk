@@ -52,10 +52,13 @@ GRANT SELECT ON hos.* TO 'er_ro'@'%';      -- จำกัด host ให้แ�
 ```bash
 unzip er_dashboard-1.12.0.zip -d /opt && cd /opt/er_dashboard
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env && nano .env                          # ใส่ DB_HOST / DB_USER / DB_PASS
+cp .env.example .env && nano .env                          # ใส่ DB_HOST / DB_USER / DB_PASS / ER_SECRET_KEY (จำเป็น)
 .venv/bin/python setup_check.py                            # ตรวจความพร้อม (ข้อ 0) — แก้ข้อ ✘ ก่อน
 .venv/bin/python app.py                                    # ทดลอง: http://127.0.0.1:6200/ แล้วเปิด /check
 ```
+
+> ต้องตั้ง `ER_SECRET_KEY` (สุ่มด้วย `python -c "import secrets; print(secrets.token_hex(32))"`) — ถ้าไม่ตั้งและไม่มี `ER_NP_PASS_HASH`
+> ทุกหน้าที่เปิดจากเครื่องใน รพ. จะขึ้น 503 เพราะต้อง login ด้วยรหัส HOSxP
 
 รันเป็นบริการ (systemd) ด้วยผู้ใช้ธรรมดา ไม่ใช้ root — `/etc/systemd/system/er-dashboard.service`:
 
@@ -106,6 +109,8 @@ copy .env.example .env ; notepad .env
 |---|---|
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASS` | ฐานข้อมูล HOSxP (บัญชีอ่านอย่างเดียว) |
 | `PORT` | พอร์ตของแอป (ค่าเริ่มต้น 6200) |
+| `ER_HOSXP_LOGIN` | `1` (ค่าเริ่มต้น) = เครื่องใน รพ. ต้อง login ด้วยชื่อ/รหัส HOSxP ก่อนดูทุกหน้า · `0` = ปิด · บัญชีฐานข้อมูลต้องอ่าน `opduser` ได้ |
+| `ER_NOTIFY_ADMINS`, `ER_DATA_DIR` | ชื่อผู้ใช้ HOSxP ที่ตั้งค่าแจ้งเตือนการเข้าระบบ (หน้า `/notify`) ได้ · โฟลเดอร์เก็บค่านั้น ผู้ใช้ของบริการต้องเขียนได้ เช่น `/var/lib/erdash` (ค่าเริ่มต้น `./data`) |
 | `ER_HOSPITAL_NAME`, `ER_HOSPITAL_NAME_EN` | ชื่อโรงพยาบาล (ถ้าไม่ใส่อ่านจาก `opdconfig`) / ชื่อภาษาอังกฤษใต้ชื่อ |
 | `ER_CONTACT`, `ER_DEV_CONTACT` | ช่องทางติดต่อที่แสดงท้ายหน้า |
 | `ER_DEPCODE` | รหัสแผนก ER ใน `kskdepartment` (ค่าเริ่มต้น `011`) ใช้นับผู้ป่วยที่ส่งมาจากแผนกอื่น |
@@ -137,7 +142,7 @@ copy .env.example .env ; notepad .env
 | `ER_NURSE_PROVIDER_TYPES` | `doctor.provider_type_code` ที่นับเป็นพยาบาล คั่นด้วยจุลภาค (ค่าเริ่มต้น 03) |
 | `ER_NP_PASS_HASH` | hash (pbkdf2) ของรหัสเข้าดูรายงานพยาบาลตรวจแทนแพทย์ — ไม่ตั้ง = ปิดหน้ารายงาน · สร้างด้วย `python -c "from werkzeug.security import generate_password_hash as g; print(g(input(), method='pbkdf2:sha256'))"` แล้วใส่ใน `.env` ครอบด้วย `'...'` |
 | `ER_NP_OPEN` | `1` = เปิดรายงานพยาบาลโดยไม่ใช้รหัส (เฉพาะเครื่องที่เข้าได้จาก LAN เท่านั้น) · มี `ER_NP_PASS_HASH` แล้วค่านี้ไม่มีผล |
-| `ER_SECRET_KEY` | key สำหรับ cookie เข้าระบบ (สุ่มยาว ๆ เช่น `python -c "import secrets; print(secrets.token_hex(32))"`) — ไม่ตั้งจะสร้างจาก `ER_NP_PASS_HASH` |
+| `ER_SECRET_KEY` | key สำหรับ cookie เข้าระบบ (สุ่มยาว ๆ เช่น `python -c "import secrets; print(secrets.token_hex(32))"`) — ไม่ตั้งจะสร้างจาก `ER_NP_PASS_HASH` · ไม่มีทั้งสองค่า = หน้าในเครือข่าย รพ. ปิด (503) |
 | `ER_NP_LOGIN_HOURS` | อยู่ในระบบได้นานกี่ชั่วโมงหลังใส่รหัส (ค่าเริ่มต้น 12) |
 | `ER_TRUSTED_PROXIES` | IP ของ reverse proxy ที่เชื่อ header `X-Forwarded-For` ได้ (ค่าเริ่มต้น `127.0.0.1,::1`) — ใช้นับรหัสผิดต่อ IP · ถ้า Apache อยู่คนละเครื่องให้ใส่ IP เครื่องนั้น |
 | `ER_CF_RANGES` | ช่วง IP ของ Cloudflare คั่นด้วยจุลภาค (ค่าเริ่มต้นตาม cloudflare.com/ips) — เชื่อ `CF-Connecting-IP` เฉพาะคำขอที่มาจากช่วงนี้ |
