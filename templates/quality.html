@@ -19,6 +19,9 @@
   table.t.q td.l, table.t.q th:first-child { text-align: left; }
   table.t.q td .sub { font-size: 12px; line-height: 1.3; }
   table.t.q .lvl { margin-right: 6px; }
+  ul.ck-note { margin: 12px 0 0; padding-left: 22px; color: var(--ink); }
+  .ck-note + .ck-tw, .ck-note + .q-cards { margin-top: 12px; }
+  table.t.q tr.grp td { text-align: left; font-family: 'Kanit'; font-weight: 600; color: var(--maroon); background: var(--rose-2); }
 </style>
 </head>
 <body class="ck-page">
@@ -41,7 +44,7 @@
     <a class="ck-back" href="{{ url_for('dashboard') }}">‹ กลับแดชบอร์ด</a>
     <div>
       <div class="ck-ttl">ER คุณภาพ — เวลาใน ER และเกณฑ์ 20-70-30</div>
-      <div class="ck-sub">{{ hospital }}{% if not lan_only %} · {{ q.period_label }}{% if shift != 'all' %} · {{ shifts[shift] }}{% endif %}{% endif %}</div>
+      <div class="ck-sub">{{ hospital }}{% if not lan_only %} · {{ q.period_label }}{% if shift != 'all' %} · {{ shifts[shift] }}{% endif %}{% if level != 'all' %} · {{ levels[level][0] }}{% endif %}{% endif %}</div>
     </div>
   </div>
 
@@ -58,9 +61,13 @@
     <select name="shift" aria-label="เวร">
       {% for k, v in shifts.items() %}<option value="{{ k }}" {{ 'selected' if shift == k }}>{{ v }}</option>{% endfor %}
     </select>
+    <select name="level" aria-label="ระดับความเร่งด่วน">
+      {% for k, v in levels.items() %}<option value="{{ k }}" {{ 'selected' if level == k }}>{{ v[0] }}</option>{% endfor %}
+    </select>
+    <label><input type="checkbox" name="cmp" value="1" {{ 'checked' if compare }}> เทียบปีก่อน</label>
     <button type="submit">ดูข้อมูล</button>
     <span class="presets">
-      {% for p in presets %}<a href="{{ url_for('quality_page', d1=p.d1, d2=p.d2, shift=shift) }}" class="{{ 'on' if p.d1 == d1 and p.d2 == d2 }}">{{ p.label }}</a>{% endfor %}
+      {% for p in presets %}<a href="{{ url_for('quality_page', d1=p.d1, d2=p.d2, shift=shift, level=level, cmp='1' if compare else none) }}" class="{{ 'on' if p.d1 == d1 and p.d2 == d2 }}">{{ p.label }}</a>{% endfor %}
     </span>
     <span class="asof">ข้อมูล ณ {{ q.generated_at }}</span>
   </form>
@@ -76,8 +83,67 @@
   </div>
   {% endif %}
 
+  {% macro pct_cell(s) %}<td>{{ val(s.pct, '%') }}<span class="sub">{{ num(s.n) }} ราย</span></td>{% endmacro %}
+  {% macro p_heads() %}<th>ผู้ป่วย</th><th>พบแพทย์ทัน<br>เกณฑ์ของระดับ</th><th>รอแพทย์<br>≤ 20 นาที</th><th>รอผล<br>≤ 70 นาที</th><th>หลังได้ผล<br>≤ 30 นาที</th><th>รวม<br>≤ 120 นาที</th>{% endmacro %}
+  {% macro p_cells(x) %}<td>{{ num(x.n) }}</td>{{ pct_cell(x.doc) }}{% for k, target, mx, desc in policy_defs %}{{ pct_cell(x.spans[k]) }}{% endfor %}{% endmacro %}
+
   <section class="block">
-    <header><span class="no">1</span><span class="t">ภาพรวม</span></header>
+    <header><span class="no">1</span><span class="t">20-70-30 ตามนโยบายกระทรวงสาธารณสุข ปี 2570</span></header>
+    <div class="q-cards">
+      {% for k, target, mx, desc in policy_defs %}{% set s = q.policy.spans[k] %}
+      <div class="q-card"><div class="l">{{ {'p20': 'รอแพทย์', 'p70': 'รอผล', 'p30': 'หลังได้ผล', 'p120': 'รวมทั้งหมด'}[k] }} ≤ {{ target }} นาที</div>
+        <div class="v">{{ val(s.pct, '%') }}</div>
+        <div class="s">{{ desc }}<br>เฉลี่ย {{ val(s.avg, ' นาที') }}<br>คิดจาก {{ num(s.n) }} ราย ({{ s.cover }}%)</div></div>
+      {% endfor %}
+      <div class="q-card"><div class="l">พบแพทย์ทันเกณฑ์ของระดับ</div><div class="v">{{ val(q.policy.doc.pct, '%') }}</div>
+        <div class="s">แต่ละรายเทียบเกณฑ์ของระดับตัวเอง<br>คิดจาก {{ num(q.policy.doc.n) }} ราย</div></div>
+    </div>
+    <ul class="ck-note">
+      <li><b>เวลาพบแพทย์เป็นค่าประมาณ</b> — ใช้เวลาเร็วสุดของ กดเริ่มตรวจ / สั่ง Lab / สั่ง X-ray / สั่งยา ถ้าพยาบาลสั่งตรวจก่อนแพทย์มา ค่าจะดูดีกว่าจริง (กดเริ่มตรวจไว้ {{ q.policy.pressed_pct }}% ของผู้ป่วย)</li>
+      <li><b>รอผล และหลังได้ผล</b> นับเฉพาะผู้ป่วยที่มีผล Lab หรือถ่าย X-ray เสร็จก่อนออกจาก ER</li>
+      <li><b>หลังได้ผล</b> นับถึงเวลาออกจาก ER เพราะ HOSxP ไม่มีเวลาตัดสินใจ จึงรวมเวลารอเตียงและรอยา{% if q.policy.admit30.n %} · เฉพาะผู้ป่วย Admit ทัน {{ q.policy.admit30.pct }}% จาก {{ num(q.policy.admit30.n) }} ราย{% endif %}</li>
+      <li>การคัดแยกภายใน 4 นาที ยังไม่ได้วัดในหน้านี้ เพราะต้องมีการลงเวลาคัดแยก</li>
+      <li>120 นาทีเป็นเป้าหมายของระบบ ไม่ใช่เส้นตายในการนำผู้ป่วยที่ยังไม่คงที่ออกจาก ER</li>
+    </ul>
+  </section>
+
+  <section class="block">
+    <header><span class="no">2</span><span class="t">ตามนโยบายกระทรวง — แยกระดับและรายเดือน</span></header>
+    <div class="ck-tw"><table class="t q">
+      <tr><th>ระดับ (เกณฑ์รอแพทย์)</th>{{ p_heads() }}</tr>
+      {% for x in q.policy_levels %}<tr><td class="l">{% if x.level is not none %}<span class="lvl" style="background:{{ x.color }}">{{ x.level }}</span>{% endif %}{{ x.name }}{% if x.target %}<span class="sub">≤ {{ x.target }} นาที</span>{% endif %}</td>{{ p_cells(x) }}</tr>{% endfor %}
+    </table></div>
+    <p class="ck-note">นโยบายกำหนดให้ระดับ 1 พบแพทย์ทันที (0 นาที) — หน้านี้นับว่าทันเมื่อไม่เกิน 5 นาที เพราะต้องเผื่อเวลาบันทึก</p>
+    <div class="ck-tw"><table class="t q">
+      <tr><th>เดือน</th>{{ p_heads() }}</tr>
+      {% for m in q.policy_months %}<tr><td class="l">{{ m.label }}</td>{{ p_cells(m) }}</tr>{% endfor %}
+    </table></div>
+  </section>
+
+  {% if q.compare %}
+  <section class="block">
+    <header><span class="no">⇄</span><span class="t">เทียบช่วงเดียวกันของปีก่อน</span></header>
+    {% if not q.compare.n %}<p class="ck-note">ไม่มีผู้ป่วย ER ในช่วง {{ q.compare.label }}</p>{% else %}
+    <div class="ck-tw"><table class="t q">
+      <tr><th>เรื่อง</th><th>{{ q.compare.label }}</th><th>{{ q.period_label }}</th><th>ต่าง</th></tr>
+      <tr><td class="l">ผู้ป่วย ER (ราย)</td><td>{{ num(q.compare.n) }}</td><td>{{ num(q.total.n) }}</td><td>{{ '{:+,}'.format(q.total.n - q.compare.n) }}</td></tr>
+      {% for g in q.compare.groups %}
+      <tr class="grp"><td colspan="4">{{ g.head }}</td></tr>
+      {% for r in g.rows %}{% set u = '%' if r.unit == '%' else ' นาที' %}
+      <tr><td class="l">{{ r.label }}</td>
+        <td>{{ val(r.before, u) }}<span class="sub">{{ num(r.before_n) }} ราย</span></td>
+        <td>{{ val(r.now, u) }}<span class="sub">{{ num(r.now_n) }} ราย</span></td>
+        <td>{% if r.diff is none %}–{% else %}{{ '{:+.1f}'.format(r.diff) }}{{ ' จุด' if r.unit == '%' else ' นาที' }}{% endif %}</td></tr>
+      {% endfor %}{% endfor %}
+    </table></div>
+    <p class="ck-note">ร้อยละ: เพิ่มขึ้น = ดีขึ้น · นาที: ลดลง = ดีขึ้น — ถ้าจำนวนรายที่ใช้คิดต่างกันมาก ผลต่างอาจมาจากการลงเวลาที่เปลี่ยนไป</p>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  <section class="block">
+    <header><span class="no">3</span><span class="t">ภาพรวม (สูตร K-Chart)</span></header>
+    <p class="ck-note">20-70-30 ชุดนี้จับเวลาคนละจุดกับนโยบายกระทรวงด้านบน ห้ามนำมาเทียบกัน</p>
     <div class="q-cards">
       <div class="q-card"><div class="l">ผู้ป่วย ER</div><div class="v">{{ num(q.total.n) }} <small>ราย</small></div>
         <div class="s">ทุก visit รวมที่ยังไม่คัดกรอง</div></div>
@@ -85,7 +151,7 @@
         <div class="s">คิดจาก {{ num(q.total.los_n) }} ราย ({{ q.total.los_cover }}%)</div></div>
       {% for k, target, mx, desc in span_defs %}{% set s = q.total.spans[k] %}
       <div class="q-card"><div class="l">ทัน {{ target }} นาที</div><div class="v">{{ val(s.pct, '%') }}</div>
-        <div class="s">{{ desc }}<br>คิดจาก {{ num(s.n) }} ราย ({{ s.cover }}%)</div></div>
+        <div class="s">{{ desc }}<br>เฉลี่ย {{ val(s.avg, ' นาที') }}<br>คิดจาก {{ num(s.n) }} ราย ({{ s.cover }}%)</div></div>
       {% endfor %}
     </div>
   </section>
@@ -94,22 +160,22 @@
         <td>{{ num(x.n) }}</td>
         <td>{{ val(x.los) }}<span class="sub">{{ num(x.los_n) }} ราย · {{ x.los_cover }}%</span></td>
         {% for k, target, mx, desc in span_defs %}{% set s = x.spans[k] %}
-        <td>{{ val(s.pct, '%') }}<span class="sub">{{ num(s.n) }} ราย</span></td>
+        <td>{{ val(s.pct, '%') }}<span class="sub">เฉลี่ย {{ val(s.avg) }} · {{ num(s.n) }} ราย</span></td>
         {% endfor %}
   {% endmacro %}
   {% macro heads() %}<th>ผู้ป่วย</th><th>เวลาใน ER (นาที)</th>{% for k, target, mx, desc in span_defs %}<th>ทัน {{ target }} นาที</th>{% endfor %}{% endmacro %}
 
   <section class="block">
-    <header><span class="no">2</span><span class="t">รายเดือน</span></header>
+    <header><span class="no">4</span><span class="t">รายเดือน (สูตร K-Chart)</span></header>
     <div class="ck-tw"><table class="t q">
       <tr><th>เดือน</th>{{ heads() }}</tr>
       {% for m in q.months %}<tr><td class="l">{{ m.label }}</td>{{ cells(m) }}</tr>{% endfor %}
     </table></div>
-    <p class="ck-note">ตัวเล็กใต้ค่า = จำนวนรายที่ใช้คิด (มีเวลาครบและไม่ย้อนกัน)</p>
+    <p class="ck-note">ตัวเล็กใต้ค่า = นาทีเฉลี่ย และจำนวนรายที่ใช้คิด (มีเวลาครบและไม่ย้อนกัน)</p>
   </section>
 
   <section class="block">
-    <header><span class="no">3</span><span class="t">แยกระดับความเร่งด่วน</span></header>
+    <header><span class="no">5</span><span class="t">แยกระดับความเร่งด่วน (สูตร K-Chart)</span></header>
     <div class="ck-tw"><table class="t q">
       <tr><th>ระดับ</th>{{ heads() }}</tr>
       {% for x in q.levels %}<tr><td class="l">{% if x.level is not none %}<span class="lvl" style="background:{{ x.color }}">{{ x.level }}</span>{% endif %}{{ x.name }}</td>{{ cells(x) }}</tr>{% endfor %}
@@ -117,7 +183,7 @@
   </section>
 
   <section class="block">
-    <header><span class="no">4</span><span class="t">เวลาแต่ละขั้นตอน นับจากมาถึง</span></header>
+    <header><span class="no">6</span><span class="t">เวลาแต่ละขั้นตอน นับจากมาถึง</span></header>
     <div class="ck-tw"><table class="t q">
       <tr><th>ขั้นตอน</th><th>เฉลี่ย (นาที)</th><th>คิดจาก (ราย)</th><th>% ของผู้ป่วย</th></tr>
       {% for s in q.steps %}<tr><td class="l">{{ s.label }}</td><td>{{ val(s.avg) }}</td><td>{{ num(s.n) }}</td><td>{{ s.pct }}%</td></tr>{% endfor %}
@@ -126,7 +192,7 @@
   </section>
 
   <section class="block">
-    <header><span class="no">5</span><span class="t">เรื่องที่ทำให้ตัวเลขไม่ครบ</span></header>
+    <header><span class="no">7</span><span class="t">เรื่องที่ทำให้ตัวเลขไม่ครบ</span></header>
     {% set multi = q.months | length > 1 %}
     <div class="ck-tw"><table class="t q">
       <tr><th>เรื่อง</th><th>ราย</th><th>%</th>{% if multi %}{% for m in q.months %}<th>{{ m.label }}</th>{% endfor %}{% endif %}</tr>
@@ -141,7 +207,7 @@
 
   <section class="block">
     <header><span class="no">?</span><span class="t">ทำไมไม่ตรงกับหน้าแดชบอร์ด</span></header>
-    <p class="ck-note">หน้านี้ใช้สูตรของชุดรายงาน “งาน ER คุณภาพ” เพื่อให้เทียบกับ K-Chart ได้ จึงนับต่างจากแดชบอร์ดโดยตั้งใจ</p>
+    <p class="ck-note">หน้านี้ใช้สูตรของชุดรายงาน “งาน ER คุณภาพ” เพื่อให้เทียบกับ K-Chart ได้ จึงนับต่างจากแดชบอร์ดโดยตั้งใจ (ชุดนโยบายกระทรวงใช้ผู้ป่วยและเวลาเริ่มเดียวกันนี้ ต่างที่จุดจับเวลา)</p>
     <div class="ck-tw"><table class="t ck">
       <tr><th>เรื่อง</th><th>หน้านี้</th><th>แดชบอร์ด</th></tr>
       <tr><td class="l">เริ่มจับเวลา</td><td>เปิด visit</td><td>เข้า ER</td></tr>
