@@ -70,7 +70,7 @@ class PrefixMiddleware:
 app = Flask(__name__)
 app.wsgi_app = PrefixMiddleware(app.wsgi_app)
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 ICON_VERSION = "1"
 DEV_CONTACT = "นายเผด็จชัย สิงหล โรงพยาบาลวังน้ำเขียว"
 
@@ -648,7 +648,10 @@ def quality_page():
     if not _from_lan() or request.args.get("public") == "1":
         return render_template("quality.html", lan_only=True), 403
     d1, d2, shift = _params()
-    return render_template("quality.html", q=er_quality.build(d1, d2, shift), d1=d1, d2=d2, shift=shift,
+    level = request.args.get("level") if request.args.get("level") in er_quality.LEVELS else "all"
+    compare = request.args.get("cmp") == "1"        # ดึงข้อมูลเพิ่มอีกเท่าตัว จึงทำเมื่อกดเท่านั้น
+    return render_template("quality.html", q=er_quality.build(d1, d2, shift, level, compare), d1=d1, d2=d2, shift=shift,
+                           level=level, compare=compare, levels=er_quality.LEVELS, policy_defs=er_quality.POLICY,
                            shifts=queries.SHIFTS, presets=_quality_presets(), pharmacy_col=er_quality.ST_PHARMACY,
                            span_defs=er_quality.SPANS, lan_only=False)
 

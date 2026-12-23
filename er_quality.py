@@ -11,6 +11,12 @@
   70  = เข้า ER → สั่งยาครั้งแรก (กลับบ้าน, Refer) / เวลา Admit
   30  = สั่งยาครั้งแรก → ห้องยา (กลับบ้าน) / ออกใบส่งต่อ (Refer)
   ออกจาก ER = leave_datetime ถ้าไม่มีใช้ ห้องยา / Admit / ออกใบส่งต่อ ตามการจำหน่าย
+
+อีกชุดหนึ่งคือ 20-70-30 ตามนโยบายกระทรวงสาธารณสุข ปี 2570 (_policy_sql) — ชื่อเหมือนกันแต่จับเวลาคนละจุด ห้ามนำมาปนกัน
+  20  = มาถึง → พบแพทย์ (เร็วสุดของ กดเริ่มตรวจ / สั่ง Lab / สั่ง X-ray / สั่งยา แบบเดียวกับแดชบอร์ด แต่นับจากมาถึง)
+  70  = พบแพทย์ → ได้ผล Lab และ X-ray ครบ (เฉพาะรายที่มีผลก่อนออกจาก ER)
+  30  = ได้ผลครบ → ออกจาก ER (HOSxP ไม่มีเวลาตัดสินใจ จึงรวมเวลารอเตียง / รอยาไว้ด้วย)
+  120 = มาถึง → ออกจาก ER
 เวลาที่ติดลบหรือยาวผิดปกติไม่นำมาคิด ทุกตัวเลขจึงต้องแสดงคู่กับจำนวนรายที่ใช้คิด
 แสดงเฉพาะจำนวนนับและค่าเฉลี่ย ไม่มีข้อมูลรายคน
 """
@@ -45,6 +51,15 @@ SAME_WARN = 30.0
 SPANS = [("m20", 20, MAX_M20, "มาถึง → เข้า ER"),
          ("m70", 70, MAX_M, "เข้า ER → สั่งยา / Admit"),
          ("m30", 30, MAX_M, "สั่งยา → ห้องยา / ส่งต่อ")]
+
+#: ช่วงของนโยบายกระทรวง ปี 2570 — รูปแบบเดียวกับ SPANS
+POLICY = [("p20", 20, queries.D2D_MAX, "มาถึง → พบแพทย์"),
+          ("p70", 70, MAX_M, "พบแพทย์ → ได้ผล Lab / X-ray ครบ"),
+          ("p30", 30, MAX_M, "ได้ผลครบ → ออกจาก ER"),
+          ("p120", 120, MAX_M, "มาถึง → ออกจาก ER")]
+
+#: ตัวเลือกระดับบนหน้าเว็บ: key → (ชื่อ, ระดับที่นับ) · None = ทุกระดับรวมที่ไม่ระบุ
+LEVELS = {"all": ("ทุกระดับ", None), "12": ("ระดับ 1–2", (1, 2)), "3": ("ระดับ 3", (3,))}
 
 #: เรื่องที่ทำให้ตัวเลขไม่ครบ (ข้อ 9): (key, ชื่อ, เงื่อนไข) — 1 รายติดได้หลายเรื่อง
 ISSUES = [
@@ -94,21 +109,26 @@ def _where(d1, d2, shift):
     return f"where e.vstdate between '{d1}' and '{d2}'{sc}"
 
 
-def _visits(d1, d2, shift):
-    """subquery: 1 แถวต่อ visit — t0, t_enter, t_exit, t_rx … (อยู่ในฐานข้อมูล ไม่ดึงรายคนออกมา)"""
+def _visits(d1, d2, shift, policy=False):
+    """subquery: 1 แถวต่อ visit — t0, t_enter, t_exit, t_rx … (อยู่ในฐานข้อมูล ไม่ดึงรายคนออกมา)
+    policy=True: แทนเวลาสั่งยาด้วย vn / an / เวลากดเริ่มตรวจ ที่ชุดนโยบายกระทรวงใช้"""
+    extra = f"e.enter_er_time t_enter, {_RX}"
+    if policy:
+        extra = (f"e.vn, (select min(i.an) from ipt i where i.vn = e.vn) an, "
+                 f"timestamp(o.vstdate, s.{queries.ST_DOCTOR}) + interval (s.{queries.ST_DOCTOR} < o.vsttime) day t_s5")
     return f"""(
-      select b.*, {_least('rx')},
+      select b.*{"" if policy else ", " + _least('rx')},
         case when flag in ('H', 'A', 'R') then coalesce(t_leave,
           case flag when 'H' then t_s6 when 'A' then t_admit else t_refer end) end t_exit
       from (
         select e.vstdate, e.er_emergency_level_id lvl,
           case when d.er_flag in %(fl_home)s then 'H' when d.er_flag in %(fl_admit)s then 'A'
                when d.er_flag in %(fl_refer)s then 'R' else coalesce(d.er_flag, '') end flag,
-          timestamp(o.vstdate, o.vsttime) t0, e.enter_er_time t_enter, e.leave_datetime t_leave,
+          timestamp(o.vstdate, o.vsttime) t0, e.leave_datetime t_leave,
           timestamp(o.vstdate, s.{ST_PHARMACY}) + interval (s.{ST_PHARMACY} < o.vsttime) day t_s6,
           (select min(timestamp(i.regdate, i.regtime)) from ipt i where i.vn = e.vn) t_admit,
           (select min(timestamp(r.refer_date, r.refer_time)) from referout r where r.vn = e.vn) t_refer,
-          {_RX}
+          {extra}
         from er_regist e join ovst o on o.vn = e.vn
         left join er_dch_type d on d.er_dch_type = e.er_dch_type
         left join service_time s on s.vn = e.vn {_where(d1, d2, shift)}
@@ -124,12 +144,12 @@ def _core_sql(d1, d2, shift):
     """ข้อ 4, 5, 9 ในคำสั่งเดียว — รวมต่อเดือนและระดับ แล้วค่อยบวกกันใน Python"""
     spans = ", ".join(f"sum({k} between 0 and {t}) {k}_ok" for k, t, _, _ in SPANS)
     avgs = ", ".join(f"sum({k} between 0 and {mx}) {k}_n, sum(if({k} between 0 and {mx}, {k}, 0)) {k}_s"
-                     for k, mx in (("los", MAX_M), ("m20", MAX_M20), ("rx", MAX_M)))
+                     for k, mx in (("los", MAX_M), ("rx", MAX_M), *((k, mx) for k, _, mx, _ in SPANS)))
     issues = ", ".join(f"sum(ifnull({c}, 0)) {k}" for k, _, c in ISSUES)
     anyi = " or ".join(f"ifnull({c}, 0)" for _, _, c in ISSUES)
     return f"""
       select date_format(vstdate, '%%Y-%%m') ym, lvl, count(*) n, {avgs}, {spans},
-        sum(m70 between 0 and {MAX_M}) m70_n, sum(m30 between 0 and {MAX_M}) m30_n, {issues}, sum({anyi}) any_issue,
+        {issues}, sum({anyi}) any_issue,
         sum(ifnull(t_enter = t0, 0)) same_t, sum(t_leave is not null) has_leave
       from (
         select v.*, {_mins('t0', 't_exit')} los, {_mins('t0', 't_enter')} m20, {_mins('t0', 't_rx')} rx,
@@ -140,33 +160,97 @@ def _core_sql(d1, d2, shift):
 
 
 def _orders_sql(d1, d2, shift):
-    """ข้อ 6 — นาทีจากมาถึงถึงสั่ง / ได้ผล Lab และ X-ray (เฉพาะรายที่มีคำสั่งนั้น)"""
+    """ข้อ 6 — นาทีจากมาถึงถึงสั่ง / ได้ผล Lab และ X-ray (เฉพาะรายที่มีคำสั่งนั้น) แยกระดับ"""
     cols = ", ".join(f"sum({k} between 0 and {MAX_M}) {k}_n, sum(if({k} between 0 and {MAX_M}, {k}, 0)) {k}_s"
                      for k in ORDER_KEYS)
     mins = ", ".join(f"{_mins('t0', f't_{k}')} {k}" for k in ORDER_KEYS)
     return f"""
-      select {cols} from (
-        select {mins} from (
-          select t0, {", ".join(_least(k) for k in ORDER_KEYS)} from (
-            select timestamp(o.vstdate, o.vsttime) t0, {", ".join(_ORDERS)}
+      select lvl, {cols} from (
+        select lvl, {mins} from (
+          select lvl, t0, {", ".join(_least(k) for k in ORDER_KEYS)} from (
+            select e.er_emergency_level_id lvl, timestamp(o.vstdate, o.vsttime) t0, {", ".join(_ORDERS)}
             from er_regist e join ovst o on o.vn = e.vn {_where(d1, d2, shift)}
           ) b
         ) v
-      ) m"""
+      ) m group by lvl"""
+
+
+def _pick_time(fn, table, ts, an, cond, join=""):
+    """เวลาแรก (min) / สุดท้าย (max) ตามเงื่อนไข จากรายการที่ผูก VN และที่ย้ายไปผูก AN ตอน Admit"""
+    return [f"(select {fn}({ts}) from {table} x {join} where x.{c} = b.{k} and {ts} {cond})"
+            for c, k in (("vn", "vn"), (an, "an"))]
+
+
+#: กัน MariaDB ยุบ subquery รวมกับชั้นนอก (จะค้นเวลาพบแพทย์ / ผลตรวจซ้ำทุกจุดที่อ้างถึง จนเกิน 60 วิ)
+#: ดึงทีละเดือน จำนวนแถวจึงไม่มีทางถึงเพดานนี้
+_ONCE = "limit 99999"
+
+
+def _policy_sql(d1, d2, shift):
+    """20-70-30 ตามนโยบายกระทรวง ปี 2570 — รวมต่อเดือน ระดับ และ Admit หรือไม่"""
+    first = "between t0 and td"
+    doc = [f"if(t_s5 {first}, t_s5, null)",
+           *_pick_time("min", "lab_head", "timestamp(order_date, order_time)", "vn", first),
+           *_pick_time("min", "xray_report", "timestamp(request_date, request_time)", "an", first),
+           *_pick_time("min", "opitemrece", "timestamp(rxdate, rxtime)", "an", first,
+                       "join drugitems g using (icode)")]
+    res = [*_pick_time("max", "lab_head", "timestamp(report_date, report_time)", "vn", "<= te"),
+           *_pick_time("max", "xray_report", "timestamp(examined_date, examined_time)", "an", "<= te")]
+    sums = ", ".join(f"sum({k} between 0 and {mx}) {k}_n, sum({k} between 0 and {t}) {k}_ok, "
+                     f"sum(if({k} between 0 and {mx}, {k}, 0)) {k}_s" for k, t, mx, _ in POLICY)
+    target = ", ".join(str(queries.D2D_TARGET[lv]) for lv in range(1, 6))
+    return f"""
+      select ym, lvl, flag = 'A' adm, count(*) n, {sums}, sum(p20 between 0 and elt(lvl, {target})) doc_ok,
+        sum(t_s5 between t0 and td) s5_n
+      from (
+        select c.*, {_mins('t0', 'doc')} p20, {_mins('doc', 'res')} p70,
+          {_mins('res', 't_exit')} p30, {_mins('t0', 't_exit')} p120
+        from (
+          select b.*, nullif(least({", ".join(f"ifnull({x}, tz)" for x in doc)}), tz) doc,
+            nullif(greatest({", ".join(f"ifnull({x}, t0)" for x in res)}), t0) res
+          from (
+            select a.*, t0 + interval 9 day tz, ifnull(t_exit, t0 + interval 1 day) te,
+              least(t0 + interval {queries.D2D_MAX} minute, ifnull(t_admit, t0 + interval 1 day)) td
+            from (
+              select date_format(vstdate, '%%Y-%%m') ym, v.* from {_visits(d1, d2, shift, policy=True)} v {_ONCE}
+            ) a {_ONCE}
+          ) b {_ONCE}
+        ) c
+      ) m group by ym, lvl, adm"""
 
 
 # ---------------------------------------------------------------- รวมผล
+
+def _spans(t, n, defs):
+    """ร้อยละที่ทัน / นาทีเฉลี่ย / จำนวนที่ใช้คิด ของแต่ละช่วง · t = ฟังก์ชันรวมยอดของคอลัมน์"""
+    out = {}
+    for k, target, _, _ in defs:
+        ok, base = t(f"{k}_ok"), t(f"{k}_n")
+        out[k] = {"target": target, "ok": ok, "n": base, "cover": queries._pct(base, n),
+                  "pct": queries._pct(ok, base) if base else None,
+                  "avg": round(t(f"{k}_s") / base, 1) if base else None}
+    return out
+
+
+def _policy(rows):
+    """สรุปชุดนโยบายกระทรวง — doc = ร้อยละที่พบแพทย์ทันเกณฑ์ของระดับตัวเอง (ไม่นับรายที่ไม่ระบุระดับ)"""
+    t = lambda k: sum(num(r.get(k)) for r in rows)
+    known = [r for r in rows if _level(r["lvl"]) in queries.D2D_TARGET]
+    base = sum(num(r.get("p20_n")) for r in known)
+    adm = [r for r in rows if num(r.get("adm"))]
+    n, a30 = t("n"), sum(num(r.get("p30_n")) for r in adm)
+    return {"n": n, "spans": _spans(t, n, POLICY),
+            "doc": {"n": base, "pct": queries._pct(sum(num(r.get("doc_ok")) for r in known), base) if base else None},
+            "admit30": {"n": a30, "pct": queries._pct(sum(num(r.get("p30_ok")) for r in adm), a30) if a30 else None},
+            "pressed_pct": queries._pct(t("s5_n"), n)}
+
 
 def _summary(rows):
     """รวมหลายแถว (เดือน × ระดับ) เป็นสรุปเดียว · ไม่มีรายที่คิดได้ = None (หน้าเว็บแสดง –)"""
     t = lambda k: sum(num(r.get(k)) for r in rows)
     n, los_n = t("n"), t("los_n")
     out = {"n": n, "los_n": los_n, "los_cover": queries._pct(los_n, n),
-           "los": round(t("los_s") / los_n, 1) if los_n else None, "spans": {}}
-    for k, target, _, _ in SPANS:
-        ok, base = t(f"{k}_ok"), t(f"{k}_n")
-        out["spans"][k] = {"target": target, "ok": ok, "n": base, "cover": queries._pct(base, n),
-                           "pct": queries._pct(ok, base) if base else None}
+           "los": round(t("los_s") / los_n, 1) if los_n else None, "spans": _spans(t, n, SPANS)}
     return out
 
 
@@ -191,7 +275,7 @@ def _notes(total, same_pct, has_leave):
         out.append("ไม่มีการลงเวลาออกจาก ER (leave_datetime) เลย จึงใช้เวลาห้องยา / Admit / ออกใบส่งต่อแทน")
     if same_pct > SAME_WARN:
         out.append(f"{same_pct}% ของผู้ป่วยมีเวลาเข้า ER ตรงกับเวลาเปิด visit พอดี อาจเป็นค่าที่ระบบเติมให้ "
-                   "— ร้อยละที่ทัน 20 นาทีอาจสูงกว่าความจริง")
+                   "— ร้อยละที่ทัน 20 นาทีของสูตร K-Chart อาจสูงกว่าความจริง")
     return out
 
 
@@ -205,13 +289,50 @@ def _month_spans(d1, d2):
     return out
 
 
-def _compute(d1, d2, shift):
+def _load(d1, d2, shift):
+    """แถวรวมต่อเดือน × ระดับ (core, orders, policy) — ทุกระดับ จึงเปลี่ยนตัวเลือกระดับได้โดยไม่ต้องถามฐานใหม่"""
     spans = _month_spans(d1, d2)
     with ThreadPoolExecutor(max_workers=3) as ex:
-        core_f = [ex.submit(fetch, _core_sql(a, b, shift), P) for a, b in spans]
-        orders_f = [ex.submit(fetch, _orders_sql(a, b, shift), P) for a, b in spans]
-        rows = [r for f in core_f for r in f.result()]
-        orders = [r for f in orders_f for r in f.result()]
+        jobs = [[ex.submit(fetch, make(a, b, shift), P) for a, b in spans]
+                for make in (_core_sql, _orders_sql, _policy_sql)]
+        return tuple([r for f in fs for r in f.result()] for fs in jobs)
+
+
+def _pick(data, level):
+    want = LEVELS[level][1]
+    return data if want is None else tuple([r for r in rows if _level(r["lvl"]) in want] for rows in data)
+
+
+def _last_year(d):
+    d = date.fromisoformat(d)
+    try:
+        return d.replace(year=d.year - 1).isoformat()
+    except ValueError:                  # 29 ก.พ.
+        return d.replace(year=d.year - 1, day=28).isoformat()
+
+
+def _compare(now, before, d1, d2):
+    """ช่วงที่เลือกเทียบช่วงเดียวกันของปีก่อน — ต่าง = จุดร้อยละ หรือนาที"""
+    def row(label, unit, pick):
+        (a, an), (b, bn) = pick(before), pick(now)
+        return {"label": label, "unit": unit, "before": a, "before_n": an, "now": b, "now_n": bn,
+                "diff": None if a is None or b is None else round(b - a, 1)}
+    span = lambda part, k, f: lambda x: (x[part]["spans"][k][f], x[part]["spans"][k]["n"])
+    out = []
+    for part, head, defs in (("policy", "นโยบายกระทรวง 2570", POLICY), ("total", "สูตร K-Chart", SPANS)):
+        rows = [row(f"{desc} ≤ {t} นาที", "%", span(part, k, "pct")) for k, t, _, desc in defs]
+        rows += [row(f"{desc} (เฉลี่ย)", "นาที", span(part, k, "avg")) for k, t, _, desc in defs]
+        out.append({"head": head, "rows": rows})
+    out[0]["rows"].insert(1, row("พบแพทย์ทันเกณฑ์ของระดับ", "%", lambda x: (x["policy"]["doc"]["pct"], x["policy"]["doc"]["n"])))
+    return {"label": queries._thai_range(d1, d2), "n": before["total"]["n"], "groups": out}
+
+
+def _compute(d1, d2, shift, level="all"):
+    return _assemble(_load(d1, d2, shift), d1, d2, level)
+
+
+def _assemble(data, d1, d2, level="all"):
+    rows, orders, policy = _pick(data, level)
     total = _summary(rows)
     n = total["n"]
     months = sorted({r["ym"] for r in rows})
@@ -225,8 +346,15 @@ def _compute(d1, d2, shift):
         cnt = tot(src, f"{k}_n")
         steps.append({"key": k, "label": label, "n": cnt, "pct": queries._pct(cnt, n),
                       "avg": round(tot(src, f"{k}_s") / cnt, 1) if cnt else None})
+    p_total = _policy(policy)
     return {
         "total": total,
+        "policy": p_total,
+        "policy_months": [{"label": _month_label(ym), **_policy([r for r in policy if r["ym"] == ym])} for ym in months],
+        "policy_levels": [{"level": lv, "name": queries.LEVEL_NAME.get(lv, "ไม่ระบุระดับ" if lv is None else ""),
+                           "color": queries.LEVEL_COLOR.get(lv, "#94a3b8"),
+                           "target": queries.D2D_TARGET.get(lv),
+                           **_policy([r for r in policy if _level(r["lvl"]) == lv])} for lv in levels],
         "months": [{"label": _month_label(ym), **_summary(by_month[ym])} for ym in months],
         "levels": [{"level": lv, "name": queries.LEVEL_NAME.get(lv, "ไม่ระบุระดับ" if lv is None else ""),
                     "color": queries.LEVEL_COLOR.get(lv, "#94a3b8"),
@@ -238,14 +366,25 @@ def _compute(d1, d2, shift):
                       "months": [tot(by_month[ym], "any_issue") for ym in months]},
         "same_pct": same_pct,
         "notes": _notes(total, same_pct, tot(rows, "has_leave")),
-        "period_label": queries._thai_range(d1, d2), "generated_at": queries._thai_datetime(),
+        "period_label": queries._thai_range(d1, d2),
     }
 
 
 _cache = TTLCache(maxsize=16)
 
 
-def build(d1, d2, shift="all"):
+def build(d1, d2, shift="all", level="all", compare=False):
+    data, as_of = _rows(d1, d2, shift)
+    out = {**_assemble(data, d1, d2, level), "generated_at": as_of}
+    if compare:
+        p1, p2 = _last_year(d1), _last_year(d2)
+        before = _assemble(_rows(p1, p2, shift)[0], p1, p2, level)
+        out["compare"] = _compare(out, before, p1, p2)
+    return out
+
+
+def _rows(d1, d2, shift):
+    """(แถวรวม, เวลาที่ดึงจริง) จากแคช หรือดึงใหม่ในคิว build_slot"""
     key = (d1, d2, shift)
     ttl = queries._ttl(key) if queries.CACHE_TTL else 0
     hit = _cache.get(key, ttl)
@@ -254,6 +393,6 @@ def build(d1, d2, shift="all"):
     with queries.build_slot():
         hit = _cache.get(key, ttl)      # ระหว่างรอ อาจมีคนคำนวณช่วงเดียวกันเสร็จแล้ว
         if hit is None:
-            hit = _compute(d1, d2, shift)
+            hit = (_load(d1, d2, shift), queries._thai_datetime())
             _cache.set(key, hit)
         return hit

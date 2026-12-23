@@ -24,13 +24,27 @@ CORE = [_row("2026-10", 1, n=10, los_n=10, los_s=900.0, m20_ok=9, m20_n=10, m20_
         _row("2026-10", None, n=2, no_flag=2, any_issue=2),
         _row("2026-11", 1, n=30, los_n=10, los_s=300.0, m20_ok=15, m20_n=30, m20_s=150.0, same_t=20, no_exit=7,
              any_issue=7)]
-ORDERS = [{"lab_n": 4, "lab_s": 100.0, "labr_n": 0, "labr_s": None, "xr_n": 0, "xr_s": None, "xe_n": 0, "xe_s": None}]
+
+
+def _pol(ym, lvl, adm=0, **kw):
+    return {"ym": ym, "lvl": lvl, "adm": adm, "n": 0, "s5_n": 0, "doc_ok": 0,
+            **{f"{k}_{x}": 0 for k, *_ in q.POLICY for x in ("n", "ok", "s")}, **kw}
+
+
+#: ค่าจากฐานในโหมด ssh เป็น str — ใส่ปนไว้ให้ตรวจด้วย
+POLICY = [_pol("2026-10", "1", n="10", p20_n="10", p20_ok="6", p20_s="100.0", doc_ok="2", s5_n="5"),
+          _pol("2026-11", 2, 1, n=10, p20_n=10, p20_ok=8, p20_s=300.0, doc_ok=5, p30_n=8, p30_ok=2, p30_s=400.0),
+          _pol("2026-11", 3, n=20, p20_n=20, p20_ok=10, p20_s=400.0, doc_ok=15, p30_n=2, p30_ok=2, p30_s=20.0),
+          _pol("2026-11", None, n=2, p20_n=2, p20_ok=2, p20_s=2.0)]
+ORDERS = [{"lvl": 1, "lab_n": 4, "lab_s": 100.0, "labr_n": 0, "labr_s": None, "xr_n": 0, "xr_s": None, "xe_n": 0, "xe_s": None}]
 
 
 @pytest.fixture
 def web(fake_db, monkeypatch):
     def fetch(sql, args=None):                  # แอปดึงทีละเดือน — คืนเฉพาะแถวของเดือนในคำสั่งนั้น
         ym = re.search(r"between '(\d{4}-\d\d)", sql)[1]
+        if "p120" in sql:
+            return [r for r in POLICY if r["ym"] == ym]
         if "group by ym" in sql:
             return [r for r in CORE if r["ym"] == ym]
         return ORDERS if ym == "2026-10" else []
@@ -69,14 +83,14 @@ def test_notes_warn_about_weak_data(web):
 
 @pytest.mark.parametrize("shift", ["all", "C"])
 def test_sql_binds_and_fits_ssh_mode(shift):
-    for make in (q._core_sql, q._orders_sql):
+    for make in (q._core_sql, q._orders_sql, q._policy_sql):
         sql = " ".join(db._bind(make(D1, D2, shift), q.P).split())
         assert len(sql) < 3900 and "--" not in sql and "%(" not in sql
         assert ("08:01:00" in sql) == (shift == "C")
 
 
 def test_sql_returns_no_patient_identifiers():
-    for make in (q._core_sql, q._orders_sql):
+    for make in (q._core_sql, q._orders_sql, q._policy_sql):
         assert not re.search(r"\bhn\b|\bpname\b|\bfname\b", make(D1, D2, "all"))
 
 
@@ -84,6 +98,69 @@ def test_page_renders_for_lan(web):
     r = web.get(f"/quality?d1={D1}&d2={D2}")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "60.0" in html and "อ่านก่อนใช้ตัวเลข" in html and "ไม่ระบุระดับ" in html
+
+
+# ---------------------------------------------------------------- นโยบายกระทรวง 2570
+
+def test_policy_totals_levels_and_months(web):
+    r = q._compute(D1, D2, "all")
+    p = r["policy"]
+    assert p["n"] == 42 and p["spans"]["p20"]["pct"] == 61.9 and p["spans"]["p20"]["avg"] == 19.1   # 26/42 · 802/42
+    assert p["doc"] == {"n": 40, "pct": 55.0}                              # ไม่ระบุระดับ = ไม่มีเกณฑ์ให้เทียบ
+    assert p["admit30"] == {"n": 8, "pct": 25.0} and p["spans"]["p30"]["pct"] == 40.0
+    assert p["spans"]["p70"]["pct"] is None and p["spans"]["p70"]["avg"] is None
+    assert [m["n"] for m in r["policy_months"]] == [10, 32]
+    one = next(x for x in r["policy_levels"] if x["level"] == 1)
+    assert one["target"] == 5 and one["doc"]["pct"] == 20.0
+
+
+def test_level_filter_applies_to_every_part(web):
+    r = q._compute(D1, D2, "all", "12")
+    assert r["total"]["n"] == 40 and r["policy"]["n"] == 20                # ไม่รวมระดับ 3 / ไม่ระบุ
+    assert next(s for s in r["steps"] if s["key"] == "lab")["n"] == 4
+    r = q._compute(D1, D2, "all", "3")
+    assert r["policy"]["n"] == 20 and next(s for s in r["steps"] if s["key"] == "lab")["n"] == 0
+
+
+def test_changing_level_does_not_query_again(web, monkeypatch):
+    monkeypatch.setattr(q.queries, "CACHE_TTL", 60)
+    real, calls = q.fetch, []
+    monkeypatch.setattr(q, "fetch", lambda *a: calls.append(1) or real(*a))
+    q._cache._data.clear()
+    stamps = {q.build(D1, D2, "all", lv)["generated_at"] for lv in q.LEVELS}
+    q._cache._data.clear()
+    assert len(calls) == 6 and len(stamps) == 1                            # 3 คำสั่ง × 2 เดือน ครั้งเดียว
+
+
+def test_policy_targets_match_dashboard():
+    sql = q._policy_sql(D1, D2, "all")
+    assert "elt(lvl, 5, 10, 30, 60, 120)" in sql and list(q.queries.D2D_TARGET) == [1, 2, 3, 4, 5]
+    assert sql.count(q._ONCE) == 3                                         # เอาออกแล้วคำสั่งช้าเกิน 60 วิ
+
+
+def test_last_year_handles_leap_day():
+    assert q._last_year("2028-02-29") == "2027-02-28" and q._last_year("2026-10-01") == "2025-10-01"
+
+
+def test_compare_uses_same_period_last_year(web, monkeypatch):
+    now = q._load(D1, D2, "all")
+    old = ([_row("2025-10", 1, n=5, los_n=5, los_s=100.0, m20_ok=1, m20_n=5)], [],
+           [_pol("2025-10", 1, n=5, p20_n=5, p20_ok=1, p20_s=200.0)])
+    seen = []
+    monkeypatch.setattr(q, "_rows", lambda d1, d2, s: seen.append((d1, d2)) or ((now if d1 == D1 else old), "x"))
+    c = q.build(D1, D2, compare=True)["compare"]
+    assert seen == [(D1, D2), ("2025-10-01", "2025-11-30")] and c["n"] == 5
+    first = c["groups"][0]["rows"][0]
+    assert (first["before"], first["now"], first["diff"]) == (20.0, 61.9, 41.9)
+    assert next(r for r in c["groups"][0]["rows"] if "ผล" in r["label"])["diff"] is None     # ปีก่อนไม่มีข้อมูล ≠ 0
+    assert "compare" not in q.build(D1, D2)
+
+
+def test_page_level_and_compare(web):
+    html = web.get(f"/quality?d1={D1}&d2={D2}&level=12&cmp=1").get_data(as_text=True)
+    assert "ระดับ 1–2" in html and "เทียบช่วงเดียวกันของปีก่อน" in html and "level=12" in html
+    html = web.get(f"/quality?d1={D1}&d2={D2}&level=zz").get_data(as_text=True)
+    assert "61.9%" in html and "เทียบช่วงเดียวกันของปีก่อน" not in html
 
 
 def test_page_without_visits(fake_db):
