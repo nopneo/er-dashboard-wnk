@@ -58,6 +58,7 @@
 {% macro fmt(v) %}{{ '–' if v is none else ('{:,}'.format(v) if v is integer else v) }}{% endmacro %}
 
 <body class="{{ 'print-mode' if print_mode }}">
+{% if not print_mode %}{% include "_hosxp_bar.html" %}{% endif %}
 
 {% set q = '?d1=' ~ d.d1 ~ '&d2=' ~ d.d2 %}
 <form class="toolbar" method="get">

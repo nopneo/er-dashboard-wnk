@@ -47,3 +47,10 @@ def fake_db(monkeypatch):
     er_quality._cache._data.clear()
     queries._vmemo.clear()
     return calls
+
+
+@pytest.fixture(autouse=True)
+def hosxp_gate_off(monkeypatch):
+    """เทสต์เดิมเปิดหน้าโดยไม่ login HOSxP — ปิดด่านไว้ (tests/test_hosxp_gate.py เปิดเอง)"""
+    import app as app_mod
+    monkeypatch.setitem(app_mod.app.extensions["hosxp_gate"], "enabled", False)
