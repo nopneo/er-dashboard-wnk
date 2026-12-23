@@ -36,6 +36,14 @@ POLICY = [_pol("2026-10", "1", n="10", p20_n="10", p20_ok="6", p20_s="100.0", do
           _pol("2026-11", 2, 1, n=10, p20_n=10, p20_ok=8, p20_s=300.0, doc_ok=5, p30_n=8, p30_ok=2, p30_s=400.0),
           _pol("2026-11", 3, n=20, p20_n=20, p20_ok=10, p20_s=400.0, doc_ok=15, p30_n=2, p30_ok=2, p30_s=20.0),
           _pol("2026-11", None, n=2, p20_n=2, p20_ok=2, p20_s=2.0)]
+
+
+def _ref(lvl, icd, n, ok, *s, name="โรค"):
+    return {"lvl": lvl, "icd10": icd, "name": name, "n": n, "ok_n": ok, **dict(zip(("r1_s", "r2_s", "r3_s", "r4_s"), s))}
+
+
+REFER = [_ref(1, "I64", 4, 4, 0, 40, 200, 160, name="Stroke"), _ref(2, "I64", "3", "2", "12", "20", "100", "200", name="Stroke"),
+         _ref(3, "S099", 9, 1, 0, 5, 50, 5), _ref(3, "", 2, 0, 0, 0, 0, 0, name=None)]
 ORDERS = [{"lvl": 1, "lab_n": 4, "lab_s": 100.0, "labr_n": 0, "labr_s": None, "xr_n": 0, "xr_s": None, "xe_n": 0, "xe_s": None}]
 
 
@@ -43,6 +51,8 @@ ORDERS = [{"lvl": 1, "lab_n": 4, "lab_s": 100.0, "labr_n": 0, "labr_s": None, "x
 def web(fake_db, monkeypatch):
     def fetch(sql, args=None):                  # แอปดึงทีละเดือน — คืนเฉพาะแถวของเดือนในคำสั่งนั้น
         ym = re.search(r"between '(\d{4}-\d\d)", sql)[1]
+        if "r4_s" in sql:
+            return REFER if ym == "2026-11" else []
         if "p120" in sql:
             return [r for r in POLICY if r["ym"] == ym]
         if "group by ym" in sql:
@@ -83,14 +93,14 @@ def test_notes_warn_about_weak_data(web):
 
 @pytest.mark.parametrize("shift", ["all", "C"])
 def test_sql_binds_and_fits_ssh_mode(shift):
-    for make in (q._core_sql, q._orders_sql, q._policy_sql):
+    for make in (q._core_sql, q._orders_sql, q._policy_sql, q._refer_sql):
         sql = " ".join(db._bind(make(D1, D2, shift), q.P).split())
         assert len(sql) < 3900 and "--" not in sql and "%(" not in sql
         assert ("08:01:00" in sql) == (shift == "C")
 
 
 def test_sql_returns_no_patient_identifiers():
-    for make in (q._core_sql, q._orders_sql, q._policy_sql):
+    for make in (q._core_sql, q._orders_sql, q._policy_sql, q._refer_sql):
         assert not re.search(r"\bhn\b|\bpname\b|\bfname\b", make(D1, D2, "all"))
 
 
@@ -129,7 +139,7 @@ def test_changing_level_does_not_query_again(web, monkeypatch):
     q._cache._data.clear()
     stamps = {q.build(D1, D2, "all", lv)["generated_at"] for lv in q.LEVELS}
     q._cache._data.clear()
-    assert len(calls) == 6 and len(stamps) == 1                            # 3 คำสั่ง × 2 เดือน ครั้งเดียว
+    assert len(calls) == 8 and len(stamps) == 1                            # 4 คำสั่ง × 2 เดือน ครั้งเดียว
 
 
 def test_policy_targets_match_dashboard():
@@ -145,7 +155,7 @@ def test_last_year_handles_leap_day():
 def test_compare_uses_same_period_last_year(web, monkeypatch):
     now = q._load(D1, D2, "all")
     old = ([_row("2025-10", 1, n=5, los_n=5, los_s=100.0, m20_ok=1, m20_n=5)], [],
-           [_pol("2025-10", 1, n=5, p20_n=5, p20_ok=1, p20_s=200.0)])
+           [_pol("2025-10", 1, n=5, p20_n=5, p20_ok=1, p20_s=200.0)], [])
     seen = []
     monkeypatch.setattr(q, "_rows", lambda d1, d2, s: seen.append((d1, d2)) or ((now if d1 == D1 else old), "x"))
     c = q.build(D1, D2, compare=True)["compare"]
@@ -161,6 +171,30 @@ def test_page_level_and_compare(web):
     assert "ระดับ 1–2" in html and "เทียบช่วงเดียวกันของปีก่อน" in html and "level=12" in html
     html = web.get(f"/quality?d1={D1}&d2={D2}&level=zz").get_data(as_text=True)
     assert "61.9%" in html and "เทียบช่วงเดียวกันของปีก่อน" not in html
+
+
+# ---------------------------------------------------------------- ก่อน Refer รายโรค
+
+def test_refer_merges_levels_ranks_and_marks_slowest_step(web):
+    r = q._compute(D1, D2, "all")["refer"]
+    assert [(x["rank"], x["code"], x["n"]) for x in r["items"]] == [(1, "S099", 9), (2, "I64", 7), (None, None, 2)]
+    stroke = r["items"][1]
+    assert stroke["ok"] == 6 and stroke["steps"] == {"r1": 2.0, "r2": 10.0, "r3": 50.0, "r4": 60.0}
+    assert stroke["total"] == 122.0 and stroke["slow"] == "r4" and not stroke["few"]
+    assert r["items"][0]["few"] and r["items"][0]["slow"] is None          # เวลาครบ 1 ราย — ไม่ชี้ว่าช้าที่ไหน
+    assert r["items"][2]["name"] == "ยังไม่ลงโรคหลัก" and r["items"][2]["total"] is None
+    assert r["total"]["n"] == 18 and r["total"]["ok"] == 7
+
+
+def test_refer_follows_level_filter_and_groups_the_rest(web):
+    assert [x["code"] for x in q._compute(D1, D2, "all", "12")["refer"]["items"]] == ["I64"]
+    r = q._refer([_ref(1, f"A{i:02d}", 20 - i, 0, 0, 0, 0, 0) for i in range(12)])
+    assert len(r["items"]) == 11 and r["items"][-1]["name"] == "อื่น ๆ (2 โรค)" and r["items"][-1]["n"] == 19
+
+
+def test_page_shows_refer_table(web, fake_db):
+    html = web.get(f"/quality?d1={D1}&d2={D2}").get_data(as_text=True)
+    assert "เวลาก่อน Refer แยกรายโรค" in html and "Stroke" in html and "122.0" in html
 
 
 def test_page_without_visits(fake_db):
