@@ -19,3 +19,6 @@ static/img/hero.jpg
 docs/video/
 # ไฟล์ชั่วคราวตอนสร้างคู่มือ PDF
 docs/manual/_manual_build.html
+
+# ค่าตั้งค่าและประวัติแจ้งเตือนการเข้าระบบ (login_notify)
+/data/

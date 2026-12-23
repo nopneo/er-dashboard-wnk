@@ -78,6 +78,7 @@
   <span class="hint">ส่งออกใช้เวลา ~10 วินาที</span>
   {% endif %}
   <a class="dl nav" href="{{ url_for('nurse') }}">🩺 พยาบาลตรวจแทนแพทย์</a>
+  {% if quality_allowed and not public_view %}<a class="dl nav" href="{{ url_for('quality_page', d1=d.d1, d2=d.d2, shift=d.shift) }}">⏱ ER คุณภาพ</a>{% endif %}
   {% if check_allowed %}<a class="dl nav" href="{{ url_for('check_page') }}">🔎 ตรวจข้อมูล</a>{% endif %}
   <span class="asof">ข้อมูล ณ {{ d.generated_at }}</span>
 </form>

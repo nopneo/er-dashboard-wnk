@@ -54,7 +54,7 @@ def _login(c, user="nurse1", pw=HPW, nxt="/"):
     return c.post("/login", data={"csrf": tok, "username": user, "password": pw, "next": nxt}, environ_base=LAN)
 
 
-@pytest.mark.parametrize("url", ["/", "/nurse", "/nurse.xlsx", "/cases/revisit", "/check", "/export.png"])
+@pytest.mark.parametrize("url", ["/", "/nurse", "/nurse.xlsx", "/cases/revisit", "/check", "/quality", "/export.png"])
 def test_lan_needs_hosxp_login_first(hx, url):
     r = app_mod.app.test_client().get(url, environ_base=LAN)
     assert r.status_code == 302 and "/login?" in r.location and "/nurse/login" not in r.location
