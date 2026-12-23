@@ -50,7 +50,7 @@ GRANT SELECT ON hos.* TO 'er_ro'@'%';      -- จำกัด host ให้แ�
 ## 2. ติดตั้งบน Linux
 
 ```bash
-unzip er_dashboard-1.10.0.zip -d /opt && cd /opt/er_dashboard
+unzip er_dashboard-1.11.0.zip -d /opt && cd /opt/er_dashboard
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env && nano .env                          # ใส่ DB_HOST / DB_USER / DB_PASS
 .venv/bin/python setup_check.py                            # ตรวจความพร้อม (ข้อ 0) — แก้ข้อ ✘ ก่อน
@@ -112,6 +112,7 @@ copy .env.example .env ; notepad .env
 | `ER_NOT_DEPCODES` | รหัสที่ไม่ใช่แผนกจริง คั่นด้วย `,` (ค่าเริ่มต้น `999` = กลับบ้าน) |
 | `ER_ST_DOCTOR_COL` | คอลัมน์ `service_time` ที่ ER กด "เริ่มตรวจ" (ค่าเริ่มต้น `service5`) — ดูหัวข้อ 6 |
 | `ER_ST_PHARMACY_COL` | คอลัมน์ `service_time` ที่ห้องยากดจ่ายยา (ค่าเริ่มต้น `service6`) — หน้า ER คุณภาพ ตรวจที่ `/check` ว่าแผนกที่กดเป็นห้องยา |
+| `ER_QUALITY_GOAL_PCT` / `ER_QUALITY_REFER_MAX` | เป้าหมายของ "แนวทางลดเวลารอ" ในหน้า ER คุณภาพ: ร้อยละที่ทันเวลา (ค่าเริ่มต้น `80`) และนาทีเฉลี่ยก่อน Refer (ค่าเริ่มต้น `90`) — แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง |
 | `ER_FLAG_HOME` `ER_FLAG_ADMIT` `ER_FLAG_REFER` | ค่า `er_dch_type.er_flag` ของ กลับบ้าน (`H`) · Admit (`A`) · Refer (`R`) — หน้า ER คุณภาพ |
 | `ER_WALKIN_CODES` `ER_APPT_CODES` `ER_REFER_IN_CODES` `ER_EMS_ALS_CODES` `ER_EMS_FR_CODES` | `ovst.ovstist` ของ ลงทะเบียนเอง/Kiosk (`01,05`) · มาตามนัด (`02`) · รับส่งต่อ (`03`) · EMS ALS (`04`) · EMS FR (`06`) — หลายรหัสคั่นด้วย `,` |
 | `ER_DCH_HOME` `ER_DCH_REFER` `ER_DCH_ADMIT` `ER_DCH_OBS` `ER_DCH_REFUSE` `ER_DCH_ESCAPE` | `er_regist.er_dch_type` ของ กลับบ้าน (`1`) · Refer (`2`) · Admit (`3`) · สังเกตอาการ (`5`) · ปฏิเสธการรักษา (`7`) · หนีกลับ (`8`) |

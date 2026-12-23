@@ -197,6 +197,38 @@ def test_page_shows_refer_table(web, fake_db):
     assert "เวลาก่อน Refer แยกรายโรค" in html and "Stroke" in html and "122.0" in html
 
 
+# ---------------------------------------------------------------- แนวทางลดเวลารอ
+
+def _res(p20=90.0, p70=90.0, p30=90.0, p120=90.0, cover=95.0, doc=((1, 40, 90.0), (2, 60, 90.0)), none=0, ref=(0, None)):
+    sp = lambda t, p: {"target": t, "pct": p, "n": 100, "avg": 30.0}
+    ok, total = ref
+    return {"policy": {"spans": {"p20": sp(20, p20), "p70": sp(70, p70), "p30": sp(30, p30), "p120": sp(120, p120)},
+                       "doc": {"n": 100, "pct": 90.0}, "admit30": {"n": 0, "pct": None}},
+            "policy_levels": [{"level": lv, "target": 5 * lv, "n": n, "doc": {"n": n, "pct": p}} for lv, n, p in doc]
+            + ([{"level": None, "target": None, "n": none, "doc": {"n": 0, "pct": None}}] if none else []),
+            "refer": {"items": [], "total": {"n": 30, "ok": ok, "total": total, "slow": "r3", "steps": {"r3": 50.0}}},
+            "total": {"n": 200, "los_cover": cover}, "issues": [{"key": "no_exit", "n": 9}], "same_pct": 0}
+
+
+def test_advice_only_when_below_goal_and_sorted_by_gap():
+    assert q._advice(_res())["items"] == []
+    items = q._advice(_res(p20=69.0, p30=50.0, cover=66.0, doc=((1, 40, 50.0), (2, 60, 40.0))))["items"]
+    assert [(x["key"], x["level"]) for x in items] == [("doc12", "high"), ("p30", "high"), ("p20", "high"), ("data", "mid")]
+    assert items[0]["ratio"] == 2.8 and "44.0% ของ 100 ราย" in items[0]["evidence"]          # ถ่วงน้ำหนักตามจำนวนราย
+
+
+def test_advice_skips_small_groups_and_handles_refer_and_no_level():
+    assert q._advice(_res(doc=((1, 5, 0.0),)))["items"] == []                                  # 5 ราย น้อยเกินไป
+    assert q._advice(_res(ref=(4, 200.0)))["items"] == []
+    items = q._advice(_res(ref=(10, 108.0), none=12))["items"]
+    assert [(x["key"], x["level"]) for x in items] == [("nolevel", "mid"), ("refer", "mid")]
+
+
+def test_page_shows_advice(web, fake_db):
+    html = web.get(f"/quality?d1={D1}&d2={D2}").get_data(as_text=True)
+    assert "แนวทางลดเวลารอ — สรุปจากข้อมูลช่วงนี้" in html and "ไม่ใช่เกณฑ์กระทรวง" in html and "🎯 ติดตาม" in html
+
+
 def test_page_without_visits(fake_db):
     assert "ไม่มีผู้ป่วย ER ในช่วงที่เลือก" in app_mod.app.test_client().get("/quality").get_data(as_text=True)
 
