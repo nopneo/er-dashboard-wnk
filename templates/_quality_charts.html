@@ -6,10 +6,10 @@
   {% for p in panels %}
   <figure class="cp"><figcaption>{{ p.label }}</figcaption>
     {% for r in p.rows %}
-    <div class="hb{{ ' few' if r.few }}" {{ tip('–' if r.v is none else r.v ~ p.unit, (('ระดับ %d ' % r.level) if r.level is not none else '') ~ r.name ~ ' · คิดจาก ' ~ '{:,}'.format(r.n) ~ ' ราย') }}>
+    <div class="hb{{ ' few' if r.few }}{{ ' ok' if r.ok }}" {{ tip('–' if r.v is none else r.v ~ p.unit, (('ระดับ %d ' % r.level) if r.level is not none else '') ~ r.name ~ ' · คิดจาก ' ~ '{:,}'.format(r.n) ~ ' ราย') }}>
       <span class="hl">{% if r.level is not none %}<span class="lvl" style="background:{{ r.color }}">{{ r.level }}</span>{% else %}ไม่ระบุ{% endif %}</span>
       <span class="ht">{% if r.v is not none %}<i style="width:{{ r.w }}%"></i>{% endif %}{% if p.goal %}<u style="left:{{ p.goal }}%"></u>{% endif %}</span>
-      <span class="hv">{% if r.v is none %}–{% else %}{{ r.v }}{{ '%' if p.unit == '%' }}{% endif %}</span>
+      <span class="hv">{% if r.v is none %}–{% else %}{{ '✓ ' if r.ok }}{{ r.v }}{{ '%' if p.unit == '%' }}{% endif %}</span>
     </div>
     {% endfor %}
   </figure>

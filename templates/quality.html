@@ -13,10 +13,14 @@
   .q-card { background: var(--rose-2); border: 1.5px solid var(--rose-b); border-radius: 18px; padding: 12px 16px; }
   .q-card .l { font-family: 'Kanit'; font-weight: 500; font-size: 15px; color: var(--maroon); }
   .q-card .v { font-family: 'Kanit'; font-weight: 700; font-size: 34px; line-height: 1.2; color: var(--red-d); }
+  .q-card.ok { background: #eefaf6; border-color: #9fdcc6; }
+  .q-card.ok .v { color: #047857; }
+  .q-card.nt .v { color: var(--ink); }
   .q-card .v small { font-size: 16px; font-weight: 500; }
   .q-card .s { font-size: 13px; color: var(--ink); line-height: 1.45; }
   table.t.q td, table.t.q th { text-align: right; padding: 7px 10px; height: auto; white-space: nowrap; }
   table.t.q td.l, table.t.q th:first-child { text-align: left; }
+  table.t.q td.ok { color: #047857; font-weight: 700; background: #d1fae5; }
   table.t.q td .sub { font-size: 12px; line-height: 1.3; }
   table.t.q .lvl { margin-right: 6px; }
   ul.ck-note { margin: 12px 0 0; padding-left: 22px; color: var(--ink); }
@@ -44,13 +48,14 @@
   .cp .pt circle { fill: var(--s1); stroke: #fff; stroke-width: 2; }
   .cp .pt:hover circle, .cp .pt:focus circle { r: 6; }
   .cp .pt:focus { outline: none; }
-  .hb { display: grid; grid-template-columns: 46px minmax(0, 1fr) 52px; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
+  .hb { display: grid; grid-template-columns: 46px minmax(0, 1fr) 64px; align-items: center; gap: 8px; padding: 4px 0; font-size: 14px; }
   .hb .hl { line-height: 1.3; } .hb .hv { font-weight: 700; font-variant-numeric: tabular-nums; }
   .hb small { display: block; font-weight: 400; font-size: 12px; color: #6b5454; }
   .hb .ht { position: relative; display: block; height: 16px; border-left: 1px solid #cdbcbc; }
   .hb .ht i { display: block; height: 100%; min-width: 2px; background: var(--s1); border-radius: 0 4px 4px 0; }
   .hb .ht u { position: absolute; top: -4px; bottom: -4px; border-left: 1.5px dashed #6b5454; }
   .hb.few .ht i { opacity: .4; } .hb.few .hv { color: #6b5454; font-weight: 400; }
+  .hb.ok .ht i { background: #047857; } .hb.ok .hv { color: #047857; white-space: nowrap; }
   .hb:hover .ht i, .hb:focus .ht i { filter: brightness(1.12); }
   .hb:focus-visible, .hb i:focus-visible { outline: 2px solid var(--maroon); outline-offset: 2px; border-radius: 4px; }
   .wb .hb { grid-template-columns: minmax(120px, 34%) minmax(0, 1fr) 72px; padding: 6px 0; }
@@ -151,22 +156,24 @@
   </div>
   {% endif %}
 
-  {% macro pct_cell(s) %}<td>{{ val(s.pct, '%') }}<span class="sub">{{ num(s.n) }} ราย</span></td>{% endmacro %}
+  {% macro pct_cell(s) %}{% set ok = passed(s.pct, s.n) %}<td{% if ok %} class="ok"{% endif %}>{{ '✓ ' if ok }}{{ val(s.pct, '%') }}<span class="sub">{{ num(s.n) }} ราย</span></td>{% endmacro %}
   {% macro p_heads() %}<th>ผู้ป่วย</th><th>พบแพทย์ทัน<br>เกณฑ์ของระดับ</th><th>รอแพทย์<br>≤ 20 นาที</th><th>รอผล<br>≤ 70 นาที</th><th>หลังได้ผล<br>≤ 30 นาที</th><th>รวม<br>≤ 120 นาที</th>{% endmacro %}
   {% macro p_cells(x) %}<td>{{ num(x.n) }}</td>{{ pct_cell(x.doc) }}{% for k, target, mx, desc in policy_defs %}{{ pct_cell(x.spans[k]) }}{% endfor %}{% endmacro %}
 
   <section class="block">
     <header><span class="no">1</span><span class="t">20-70-30 ตามนโยบายกระทรวงสาธารณสุข ปี 2570</span></header>
     <div class="q-cards">
-      {% for k, target, mx, desc in policy_defs %}{% set s = q.policy.spans[k] %}
-      <div class="q-card"><div class="l">{{ {'p20': 'รอแพทย์', 'p70': 'รอผล', 'p30': 'หลังได้ผล', 'p120': 'รวมทั้งหมด'}[k] }} ≤ {{ target }} นาที</div>
-        <div class="v">{{ val(s.pct, '%') }}</div>
+      {% for k, target, mx, desc in policy_defs %}{% set s = q.policy.spans[k] %}{% set ok = passed(s.pct, s.n) %}
+      <div class="q-card{{ ' ok' if ok }}"><div class="l">{{ {'p20': 'รอแพทย์', 'p70': 'รอผล', 'p30': 'หลังได้ผล', 'p120': 'รวมทั้งหมด'}[k] }} ≤ {{ target }} นาที</div>
+        <div class="v">{{ val(s.pct, '%') }}{% if ok %} <small>✓ ผ่าน</small>{% endif %}</div>
         <div class="s">{{ desc }}<br>เฉลี่ย {{ val(s.avg, ' นาที') }}<br>คิดจาก {{ num(s.n) }} ราย ({{ s.cover }}%)</div></div>
       {% endfor %}
-      <div class="q-card"><div class="l">พบแพทย์ทันเกณฑ์ของระดับ</div><div class="v">{{ val(q.policy.doc.pct, '%') }}</div>
+      {% set ok = passed(q.policy.doc.pct, q.policy.doc.n) %}
+      <div class="q-card{{ ' ok' if ok }}"><div class="l">พบแพทย์ทันเกณฑ์ของระดับ</div><div class="v">{{ val(q.policy.doc.pct, '%') }}{% if ok %} <small>✓ ผ่าน</small>{% endif %}</div>
         <div class="s">แต่ละรายเทียบเกณฑ์ของระดับตัวเอง<br>คิดจาก {{ num(q.policy.doc.n) }} ราย</div></div>
     </div>
     <ul class="ck-note">
+      <li><b style="color:#047857">✓ สีเขียว = ถึงเป้า ≥ {{ q.advice.goal }}%</b> ที่แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง · น้อยกว่า {{ refer_min }} ราย ยังไม่ตัดสิน</li>
       <li><b>เวลาพบแพทย์เป็นค่าประมาณ</b> — ใช้เวลาเร็วสุดของ กดเริ่มตรวจ / สั่ง Lab / สั่ง X-ray / สั่งยา ถ้าพยาบาลสั่งตรวจก่อนแพทย์มา ค่าจะดูดีกว่าจริง (กดเริ่มตรวจไว้ {{ q.policy.pressed_pct }}% ของผู้ป่วย)</li>
       <li><b>รอผล และหลังได้ผล</b> นับเฉพาะผู้ป่วยที่มีผล Lab หรือถ่าย X-ray เสร็จก่อนออกจาก ER</li>
       <li><b>หลังได้ผล</b> นับถึงเวลาออกจาก ER เพราะ HOSxP ไม่มีเวลาตัดสินใจ จึงรวมเวลารอเตียงและรอยา{% if q.policy.admit30.n %} · เฉพาะผู้ป่วย Admit ทัน {{ q.policy.admit30.pct }}% จาก {{ num(q.policy.admit30.n) }} ราย{% endif %}</li>
@@ -179,7 +186,7 @@
     <header><span class="no">2</span><span class="t">ตามนโยบายกระทรวง — แยกระดับและรายเดือน</span></header>
     {% if ch %}
     <div class="viz">{{ viz.level_panels(ch.policy_levels) }}</div>
-    <p class="ck-note">ร้อยละที่ทันเวลาของแต่ละระดับ · เส้นประ = เป้า {{ q.advice.goal }}% ที่แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง · แท่งจาง = น้อยกว่า {{ refer_min }} ราย ยังไม่ควรสรุป</p>
+    <p class="ck-note">ร้อยละที่ทันเวลาของแต่ละระดับ · เส้นประ = เป้า {{ q.advice.goal }}% ที่แอปตั้งไว้ ไม่ใช่เกณฑ์กระทรวง · แท่งเขียว ✓ = ถึงเป้า · แท่งจาง = น้อยกว่า {{ refer_min }} ราย ยังไม่ควรสรุป</p>
     <div class="viz">{% if ch.policy_months %}{{ viz.trend_panels(ch.policy_months) }}{% else %}{{ one_month }}{% endif %}</div>
     {% else %}
     <div class="ck-tw"><table class="t q">
@@ -217,14 +224,14 @@
 
   <section class="block">
     <header><span class="no">3</span><span class="t">ภาพรวม (สูตร K-Chart)</span></header>
-    <p class="ck-note">20-70-30 ชุดนี้จับเวลาคนละจุดกับนโยบายกระทรวงด้านบน ห้ามนำมาเทียบกัน</p>
+    <p class="ck-note">20-70-30 ชุดนี้จับเวลาคนละจุดกับนโยบายกระทรวงด้านบน ห้ามนำมาเทียบกัน · ชุดนี้ไม่ได้ตั้งเป้าไว้ จึงไม่มีสีผ่าน / ไม่ผ่าน</p>
     <div class="q-cards">
-      <div class="q-card"><div class="l">ผู้ป่วย ER</div><div class="v">{{ num(q.total.n) }} <small>ราย</small></div>
+      <div class="q-card nt"><div class="l">ผู้ป่วย ER</div><div class="v">{{ num(q.total.n) }} <small>ราย</small></div>
         <div class="s">ทุก visit รวมที่ยังไม่คัดกรอง</div></div>
-      <div class="q-card"><div class="l">เวลาใน ER เฉลี่ย</div><div class="v">{{ val(q.total.los) }} <small>นาที</small></div>
+      <div class="q-card nt"><div class="l">เวลาใน ER เฉลี่ย</div><div class="v">{{ val(q.total.los) }} <small>นาที</small></div>
         <div class="s">คิดจาก {{ num(q.total.los_n) }} ราย ({{ q.total.los_cover }}%)</div></div>
       {% for k, target, mx, desc in span_defs %}{% set s = q.total.spans[k] %}
-      <div class="q-card"><div class="l">ทัน {{ target }} นาที</div><div class="v">{{ val(s.pct, '%') }}</div>
+      <div class="q-card nt"><div class="l">ทัน {{ target }} นาที</div><div class="v">{{ val(s.pct, '%') }}</div>
         <div class="s">{{ desc }}<br>เฉลี่ย {{ val(s.avg, ' นาที') }}<br>คิดจาก {{ num(s.n) }} ราย ({{ s.cover }}%)</div></div>
       {% endfor %}
     </div>

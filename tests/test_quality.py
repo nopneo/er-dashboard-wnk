@@ -314,3 +314,22 @@ def test_pharmacy_column_suggests_the_one_pharmacy_presses(monkeypatch):
     assert good["status"] == "ok" and good["fix"] is None
     bad = check._q_pharmacy({}, [_col("service6", 60, "ห้องบัตร"), _col("service16", 50, "ห้องจ่ายยา")])
     assert bad["status"] == "warn" and "ER_ST_PHARMACY_COL=service16" in bad["fix"]
+
+
+def test_passed_needs_goal_and_enough_patients():
+    assert q.passed(80.0, 5) and not q.passed(79.9, 500)
+    assert not q.passed(100.0, 4) and not q.passed(None, 0)
+
+
+def test_only_policy_values_that_reach_the_goal_are_green(web, monkeypatch):
+    get = lambda goal, view="": (monkeypatch.setattr(q, "GOAL_PCT", goal),
+                                 web.get(f"/quality?d1={D1}&d2={D2}{view}").get_data(as_text=True))[1]
+    r = q.build(D1, D2, "all")
+    vals = lambda x: [x["doc"], *x["spans"].values()]
+    n = lambda rows, goal: sum(v["pct"] is not None and v["n"] >= q.REFER_MIN and v["pct"] >= goal for x in rows for v in vals(x))
+    for goal in (50, 80):
+        html = get(goal)
+        assert html.count('class="q-card ok"') == n([r["policy"]], goal)
+        assert html.count('<td class="ok">') == n(r["policy_levels"] + r["policy_months"], goal)
+        assert get(goal, "&view=chart").count('class="hb ok"') == n(r["policy_levels"], goal)
+    assert n(r["policy_levels"], 50) > n(r["policy_levels"], 80)           # ข้อมูลทดสอบมีทั้งผ่านและไม่ผ่าน

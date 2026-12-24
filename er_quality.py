@@ -285,6 +285,11 @@ def _refer(rows):
     return {"items": items, "total": pack(rows, None, "รวมทุกโรค")}
 
 
+def passed(pct, n):
+    """ถึงเป้าที่แอปตั้งไว้หรือไม่ (หน้าเว็บแสดงสีเขียว) — น้อยกว่า REFER_MIN ราย ยังไม่ตัดสิน"""
+    return pct is not None and n >= REFER_MIN and pct >= GOAL_PCT
+
+
 def _spans(t, n, defs):
     """ร้อยละที่ทัน / นาทีเฉลี่ย / จำนวนที่ใช้คิด ของแต่ละช่วง · t = ฟังก์ชันรวมยอดของคอลัมน์"""
     out = {}
@@ -565,7 +570,8 @@ def _level_panel(label, unit, rows, goal=None):
     top = 100 if unit == "%" else max((v for _, v, _ in rows if v is not None), default=0) or 1
     return {"label": label, "unit": unit, "goal": goal,
             "rows": [{"level": x["level"], "name": x["name"], "color": x["color"], "v": v, "n": n,
-                      "w": None if v is None else round(v * 100 / top, 1), "few": n < REFER_MIN} for x, v, n in rows]}
+                      "w": None if v is None else round(v * 100 / top, 1), "few": n < REFER_MIN,
+                      "ok": goal is not None and passed(v, n)} for x, v, n in rows]}
 
 
 def charts(r):
