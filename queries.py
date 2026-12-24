@@ -16,7 +16,8 @@
 เวลาที่ใช้ได้จริงของ รพ.วังน้ำเขียว (ตรวจข้อมูล พ.ค.–ต.ค. 2569):
   - er_regist.doctor_tx_time / finish_time เป็นค่าตั้งต้น (+5 / +10 นาทีทุกราย) ใช้วัดไม่ได้
   - door_to_doctor_second, triage_datetime, leave_datetime ฯลฯ ว่างเกือบทั้งหมด
-  - เวลาพบแพทย์ = เร็วที่สุดของ กดเริ่มตรวจ (service5) / สั่ง Lab / สั่ง X-ray / สั่งยา (ดู D2D ด้านล่าง)
+  - เวลารอพบแพทย์ = จากเปิด visit ถึงเร็วที่สุดของ กดเริ่มตรวจ (service5) / สั่ง Lab / สั่ง X-ray / สั่งยา / HPI
+    — ใช้ doctor_times() ร่วมกับหน้า ER คุณภาพ
   - เวลา admit = ipt.regdate+regtime · เวลา refer = referout.refer_date+refer_time
 """
 
@@ -131,36 +132,88 @@ CASE_KEYS = ("non", "tr", "traf", "svc")
 FROM = ("from er_regist e join ovst o on o.vn = e.vn "
         "left join er_emergency_type et on et.er_emergency_type = e.er_emergency_type ")
 
-# ---- เวลาพบแพทย์ = "การกระทำแรกของแพทย์" คือเวลาที่เร็วที่สุดของ
+# ---- เวลารอพบแพทย์ = เปิด visit (ovst) → "การกระทำแรกของแพทย์" คือเวลาที่เร็วที่สุดของ
 #   กดเริ่มตรวจ (service_time.service5) · สั่ง Lab (lab_head) · สั่ง X-ray (xray_report) · สั่งยา (opitemrece+drugitems)
+#   · เวลาที่พยาบาลจดใน HPI — รวมคำสั่งที่ย้ายไปผูก AN ตอน Admit
+# เริ่มที่เปิด visit ไม่ใช่เวลาเข้า ER: รายที่ลงเวลาเข้า ER ช้า ส่วนใหญ่มีคำสั่งแพทย์ก่อนเวลานั้นแล้ว
 # ER มักกดเริ่มตรวจตอนเปิดชาร์ตลงบันทึก (ช้ากว่าสั่ง Lab ครั้งแรกเฉลี่ย ~20 นาที) จึงใช้ปุ่มเดียวไม่ได้
-# แต่ละแหล่งนับเฉพาะ 0–240 นาทีหลังเข้า ER (ติดลบ = รายการจาก OPD ก่อนย้ายมา ER, เกิน 4 ชม. = ลืมกด)
+# นับเฉพาะ 0–240 นาทีหลังเปิด visit และไม่เกินเวลา Admit (เกิน 4 ชม. = ลืมกด)
 D2D_MAX = 240
 
 #: คอลัมน์ service_time ที่ ER กด "เริ่มตรวจ" — แต่ละ รพ. ตั้งค่า HOSxP ต่างกัน (รพ.วังน้ำเขียว = service5)
 _col = os.getenv("ER_ST_DOCTOR_COL", "service5")
 ST_DOCTOR = _col if re.fullmatch(r"service\d{1,2}", _col) else "service5"
 
-# service_time เก็บเป็น TIME ของวันมา — ข้ามเที่ยงคืนต้องบวก 1 วัน
-_S5_RAW = f"timestampdiff(minute, e.enter_er_time, timestamp(date(e.enter_er_time), s.{ST_DOCTOR}))"
-_S5 = (f"case when s.{ST_DOCTOR} is null then null when {_S5_RAW} < -60 then {_S5_RAW} + 1440 "
-       f"else {_S5_RAW} end")
+#: กัน MariaDB ยุบ subquery รวมกับชั้นนอก (จะค้นเวลาซ้ำทุกจุดที่อ้างถึงจนเกิน 60 วิ) — ดึงทีละเดือน แถวจึงไม่ถึงเพดานนี้
+ONCE = "limit 99999"
 
 
-def _first_order(table, ts, extra=""):
-    return (f"(select min(timestampdiff(minute, e.enter_er_time, {ts})) from {table} {extra} "
-            f"where x.vn = e.vn and {ts} between e.enter_er_time "
-            f"and e.enter_er_time + interval {D2D_MAX} minute)")
+def pick_time(fn, table, ts, an, cond, join=""):
+    """เวลาแรก (min) / สุดท้าย (max) ตามเงื่อนไข จากรายการที่ผูก VN และที่ย้ายไปผูก AN ตอน Admit"""
+    return [f"(select {fn}({ts}) from {table} x {join} where x.{c} = b.{k} and {ts} {cond})"
+            for c, k in (("vn", "vn"), (an, "an"))]
 
 
-_SOURCES = [
-    f"case when ({_S5}) between 0 and {D2D_MAX} then ({_S5}) end",
-    _first_order("lab_head x", "timestamp(x.order_date, x.order_time)"),
-    _first_order("xray_report x", "timestamp(x.request_date, x.request_time)"),
-    _first_order("opitemrece x", "timestamp(x.rxdate, x.rxtime)", "join drugitems di on di.icode = x.icode"),
+#: แหล่งของเวลาพบแพทย์: (key, นิพจน์เวลา) — lab_head ของผู้ป่วยในเก็บ AN ไว้ในคอลัมน์ vn
+_IN = "between t0 and td"
+DOCTOR_SOURCES = [
+    ("st", [f"if(t_s5 {_IN}, t_s5, null)"]),
+    ("lab", pick_time("min", "lab_head", "timestamp(order_date, order_time)", "vn", _IN)),
+    ("xray", pick_time("min", "xray_report", "timestamp(request_date, request_time)", "an", _IN)),
+    ("rx", pick_time("min", "opitemrece", "timestamp(rxdate, rxtime)", "an", _IN, "join drugitems g using (icode)")),
 ]
-#: ใช้ใน select ชั้นในเท่านั้น (subquery หนัก — คำนวณครั้งเดียวต่อแถวแล้วค่อย aggregate ชั้นนอก)
-D2D = "nullif(least(" + ", ".join(f"ifnull({s}, 99999)" for s in _SOURCES) + "), 99999)"
+
+
+def doctor_sql(where):
+    """1 แถวต่อ visit: วินาทีจากเปิด visit ถึงแต่ละแหล่ง (คอลัมน์ <key>0 = ผูก VN, <key>1 = ผูก AN) + ข้อความ HPI ที่มีคำว่าแพทย์"""
+    cols = ", ".join(f"timestampdiff(second, t0, {x}) {k}{i}" for k, xs in DOCTOR_SOURCES for i, x in enumerate(xs))
+    return f"""
+      select vn, t0, timestampdiff(second, t0, td) win, hpi, {cols}
+      from (
+        select a.*, least(t0 + interval {D2D_MAX} minute, ifnull(t_admit, t0 + interval 1 day)) td
+        from (
+          select e.vn, timestamp(o.vstdate, o.vsttime) t0, (select min(i.an) from ipt i where i.vn = e.vn) an,
+            (select min(timestamp(i.regdate, i.regtime)) from ipt i where i.vn = e.vn) t_admit,
+            timestamp(o.vstdate, s.{ST_DOCTOR}) + interval (s.{ST_DOCTOR} < o.vsttime) day t_s5,
+            case when {_HPI_LIKE} then replace(replace(replace(sc.hpi, char(13), ' '), char(10), ' '), char(9), ' ') end hpi
+          from er_regist e join ovst o on o.vn = e.vn
+          left join service_time s on s.vn = e.vn left join opdscreen sc on sc.vn = e.vn {where} {ONCE}
+        ) a {ONCE}
+      ) b"""
+
+
+def doctor_wait(r):
+    """แถวจาก doctor_sql → {"sec": วินาทีที่รอพบแพทย์ (None = ไม่มีเวลา), "src": แหล่งที่มีเวลา}"""
+    by = {}
+    for k, xs in DOCTOR_SOURCES:
+        v = [num(r[f"{k}{i}"]) for i in range(len(xs)) if r.get(f"{k}{i}") not in (None, "")]
+        if v:
+            by[k] = min(v)
+    h = hpi_minutes(_dt(r["t0"]), r["hpi"]) if r.get("hpi") and r.get("t0") else None
+    if h is not None and h * 60 <= num(r["win"]):
+        by["hpi"] = h * 60
+    return {"sec": min(by.values(), default=None), "src": set(by)}
+
+
+def month_spans(d1, d2):
+    """แบ่งช่วงวันที่เป็นรายเดือน — ทั้งปีงบในคำสั่งเดียวเกิน ER_DB_TIMEOUT (60 วิ)"""
+    a, end, out = date.fromisoformat(d1), date.fromisoformat(d2), []
+    while a <= end:
+        b = min((a.replace(day=1) + timedelta(days=31)).replace(day=1) - timedelta(days=1), end)
+        out.append((a.isoformat(), b.isoformat()))
+        a = b + timedelta(days=1)
+    return out
+
+
+def doctor_times(d1, d2, shift):
+    """{vn: doctor_wait} ของทุก visit ใน er_regist — สูตรเดียวที่ทั้งแดชบอร์ดและหน้า ER คุณภาพใช้"""
+    sc = "" if shift == "all" else f" and ({SHIFT_CASE}) = '{shift}'"
+    with ThreadPoolExecutor(max_workers=2) as ex:       # ไม่เปิดการเชื่อมต่อพร้อมกันมาก — บล็อกอื่นรันคู่กันอยู่
+        parts = ex.map(lambda s: fetch(doctor_sql(f"where e.vstdate between '{s[0]}' and '{s[1]}'{sc}"), P),
+                       month_spans(d1, d2))
+        return {str(r["vn"]): doctor_wait(r) for rows in parts for r in rows}
+
+
 FROM_ST = FROM + "left join service_time s on s.vn = e.vn "
 
 #: ลงทะเบียนเข้า ER แต่ ER ไม่ได้คัดกรอง (ไม่มีระดับความเร่งด่วนหรือประเภทผู้ป่วย) = ส่งมาผิด ไม่นับทุกบล็อก
@@ -215,15 +268,15 @@ _HPI_TIME = re.compile(r"([01]?\d|2[0-3])\s*[.:]\s*([0-5]\d)")
 _HPI_LIKE = f"(sc.hpi like concat('%%', {_th('แพทย์')}, '%%') or sc.hpi like '%%onsult%%')"
 
 
-def hpi_minutes(enter, hpi):
-    """นาทีจากเข้า ER ถึงเวลาแรกที่พยาบาลจดว่ารายงาน/พบแพทย์ใน HPI (0–D2D_MAX) ไม่พบ = None"""
+def hpi_minutes(start, hpi):
+    """นาทีจากเปิด visit ถึงเวลาแรกที่พยาบาลจดว่ารายงาน/พบแพทย์ใน HPI (0–D2D_MAX) ไม่พบ = None"""
     if not hpi:
         return None
     best = None
     for m in _HPI_RE.finditer(hpi):
         for hh, mm in _HPI_TIME.findall(m.group(0)):
-            t = enter.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
-            d = int((t - enter).total_seconds() / 60)          # ตัดเศษแบบ timestampdiff
+            t = start.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+            d = int((t - start).total_seconds() / 60)          # ตัดเศษแบบ timestampdiff
             if d < -60:                                        # จดเวลาหลังเที่ยงคืน
                 d += 1440
             if 0 <= d <= D2D_MAX and (best is None or d < best):
@@ -283,19 +336,14 @@ def _visits(d1, d2, shift):
         if ent["rows"] is not None and _time.time() - ent["t"] < 60:
             return ent["rows"]
         rows = []
+        waits = doctor_times(d1, d2, shift)
         for r in fetch(f"""
-            select {LEVEL} lvl, e.er_dch_type dch, {D2D} d2d, {ELIG} elig, ({ELIG} and {REVISIT}) rv,
-              e.enter_er_time t, {CASE_TYPE} ct,
-              case when {_HPI_LIKE} then replace(replace(replace(sc.hpi, char(13), ' '), char(10), ' '),
-                                                 char(9), ' ') end hpi
-            {FROM_ST} left join opdscreen sc on sc.vn = e.vn {_where(d1, d2, shift)}""", P):
-            d = r["d2d"]
-            d = None if d is None or d == "" else num(d)
-            h = hpi_minutes(_dt(r["t"]), r["hpi"]) if r.get("hpi") else None
-            if h is not None and (d is None or h < d):
-                d = h
-            rows.append({"lvl": int(num(r["lvl"], 5)), "dch": int(num(r["dch"], 0)), "d2d": d, "ct": r.get("ct") or "non",
-                         "elig": bool(num(r["elig"])), "rv": bool(num(r["rv"])), "hpi": h is not None})
+            select e.vn, {LEVEL} lvl, e.er_dch_type dch, {ELIG} elig, ({ELIG} and {REVISIT}) rv, {CASE_TYPE} ct
+            {FROM} {_where(d1, d2, shift)}""", P):
+            w = waits.get(str(r["vn"])) or {"sec": None, "src": ()}
+            rows.append({"lvl": int(num(r["lvl"], 5)), "dch": int(num(r["dch"], 0)), "ct": r.get("ct") or "non",
+                         "d2d": None if w["sec"] is None else w["sec"] / 60,
+                         "elig": bool(num(r["elig"])), "rv": bool(num(r["rv"])), "hpi": "hpi" in w["src"]})
         ent.update(rows=rows, t=_time.time())
         return rows
 

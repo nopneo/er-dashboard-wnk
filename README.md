@@ -1,6 +1,6 @@
 # ER Dashboard — แดชบอร์ดบริหารจัดการห้องฉุกเฉิน (HOSxP)
 
-> **เวอร์ชัน 1.12.1** — ใช้ได้กับโรงพยาบาลที่ใช้ HOSxP · **คู่มือติดตั้ง (PDF): [docs/ER_Dashboard_install_manual.pdf](docs/ER_Dashboard_install_manual.pdf)** ·
+> **เวอร์ชัน 1.13.0** — ใช้ได้กับโรงพยาบาลที่ใช้ HOSxP · **คู่มือติดตั้ง (PDF): [docs/ER_Dashboard_install_manual.pdf](docs/ER_Dashboard_install_manual.pdf)** ·
 > ดาวน์โหลดชุดติดตั้ง: [Releases](https://github.com/nopneo/er-dashboard-wnk/releases/latest) · สรุปขั้นตอน: [INSTALL.md](INSTALL.md) ·
 > ความปลอดภัย: [SECURITY.md](SECURITY.md) · การเปลี่ยนแปลง: [CHANGELOG.md](CHANGELOG.md)
 
@@ -93,10 +93,10 @@ python render.py --d1 2026-09-01 --d2 2026-09-30 --fmt jpg
 ## เวลาพบแพทย์ (Door-to-Doctor)
 
 HOSxP ของหลายโรงพยาบาลไม่ได้ลงเวลาพบแพทย์จริงใน `er_regist` (`doctor_tx_time` มักเป็นค่าตั้งต้น)
-แดชบอร์ดจึงใช้ **"การกระทำแรกของแพทย์"** = เวลาที่เร็วที่สุดของ กดเริ่มตรวจ (`service_time`, ตั้งคอลัมน์ด้วย
+แดชบอร์ดและหน้า ER คุณภาพ (หัวข้อ 1–2) จึงนับจาก **เปิด visit** ถึง **"การกระทำแรกของแพทย์"** = เวลาที่เร็วที่สุดของ กดเริ่มตรวจ (`service_time`, ตั้งคอลัมน์ด้วย
 `ER_ST_DOCTOR_COL`) / สั่ง Lab (`lab_head`) / สั่ง X-ray (`xray_report`) / สั่งยา (`opitemrece` + `drugitems`) /
 เวลาที่พยาบาลจดไว้ใน HPI (`opdscreen.hpi`) เช่น "รายงานแพทย์ at 09.15", "10.30 น. แพทย์", "consult 09.30"
-นับเฉพาะ 0–240 นาทีหลังเข้า ER · ตัวเลขนี้มาจากการบันทึก ไม่ใช่เวลาตรวจจริง จึงแสดง % ความครอบคลุมคู่กันเสมอ
+รวมคำสั่งที่ย้ายไปผูก AN หลัง Admit · นับเฉพาะ 0–240 นาทีหลังเปิด visit และก่อน Admit · ตัวเลขนี้มาจากการบันทึก ไม่ใช่เวลาตรวจจริง จึงแสดง % ความครอบคลุมคู่กันเสมอ
 
 ## เกณฑ์การนับ
 

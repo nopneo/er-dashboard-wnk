@@ -1,7 +1,7 @@
 """ER คุณภาพ (/quality) — เวลาใน ER และเกณฑ์ 20-70-30 นาที แยกเดือน / ระดับ / ขั้นตอน + ความครบของการลงเวลา
 
 สูตรตามชุดคำสั่ง SQL "งาน ER คุณภาพ" (ฉบับ 23 ธ.ค. 2569) ข้อ 4, 5, 6, 8, 9 เพื่อให้เทียบกับ K-Chart ได้
-จึงตั้งใจให้ "ต่างจากหน้าแดชบอร์ด" 3 เรื่อง — อย่าแก้ให้เหมือนกัน:
+สูตรชุดนี้จึงตั้งใจให้ "ต่างจากหน้าแดชบอร์ด" 3 เรื่อง — อย่าแก้ให้เหมือนกัน:
   - เริ่มจับเวลาที่เปิด visit (ovst.vstdate + vsttime) ไม่ใช่เวลาเข้า ER
   - นับทุก visit ใน er_regist รวมที่ยังไม่คัดกรอง / ไม่ลงเวลาเข้า ER
   - การจำหน่ายดูจาก er_dch_type.er_flag (H กลับบ้าน / A Admit / R Refer) ไม่ใช่รหัส ER_DCH_*
@@ -13,12 +13,12 @@
   ออกจาก ER = leave_datetime ถ้าไม่มีใช้ ห้องยา / Admit / ออกใบส่งต่อ ตามการจำหน่าย
 
 อีกชุดหนึ่งคือ 20-70-30 ตามนโยบายกระทรวงสาธารณสุข ปี 2570 (_policy_sql) — ชื่อเหมือนกันแต่จับเวลาคนละจุด ห้ามนำมาปนกัน
-  20  = มาถึง → พบแพทย์ (เร็วสุดของ กดเริ่มตรวจ / สั่ง Lab / สั่ง X-ray / สั่งยา แบบเดียวกับแดชบอร์ด แต่นับจากมาถึง)
+  20  = มาถึง → พบแพทย์ (queries.doctor_times — สูตรเดียวกับแดชบอร์ด)
   70  = พบแพทย์ → ได้ผล Lab และ X-ray ครบ (เฉพาะรายที่มีผลก่อนออกจาก ER)
   30  = ได้ผลครบ → ออกจาก ER (HOSxP ไม่มีเวลาตัดสินใจ จึงรวมเวลารอเตียง / รอยาไว้ด้วย)
   120 = มาถึง → ออกจาก ER
 เวลาที่ติดลบหรือยาวผิดปกติไม่นำมาคิด ทุกตัวเลขจึงต้องแสดงคู่กับจำนวนรายที่ใช้คิด
-แสดงเฉพาะจำนวนนับและค่าเฉลี่ย ไม่มีข้อมูลรายคน
+ชุดนโยบายรวมผลใน Python (ต้องอ่านเวลาจาก HPI) · หน้าเว็บแสดงเฉพาะจำนวนนับและค่าเฉลี่ย ไม่มีข้อมูลรายคน
 """
 
 import os
@@ -123,11 +123,10 @@ def _where(d1, d2, shift):
 
 def _visits(d1, d2, shift, policy=False):
     """subquery: 1 แถวต่อ visit — t0, t_enter, t_exit, t_rx … (อยู่ในฐานข้อมูล ไม่ดึงรายคนออกมา)
-    policy=True: แทนเวลาสั่งยาด้วย vn / an / เวลากดเริ่มตรวจ ที่ชุดนโยบายกระทรวงใช้"""
+    policy=True: แทนเวลาสั่งยาด้วย vn / an ที่ชุดนโยบายกระทรวงใช้"""
     extra = f"e.enter_er_time t_enter, {_RX}"
     if policy:
-        extra = (f"e.vn, (select min(i.an) from ipt i where i.vn = e.vn) an, "
-                 f"timestamp(o.vstdate, s.{queries.ST_DOCTOR}) + interval (s.{queries.ST_DOCTOR} < o.vsttime) day t_s5")
+        extra = "e.vn, (select min(i.an) from ipt i where i.vn = e.vn) an"
     return f"""(
       select b.*{"" if policy else ", " + _least('rx')},
         case when flag in ('H', 'A', 'R') then coalesce(t_leave,
@@ -187,48 +186,52 @@ def _orders_sql(d1, d2, shift):
       ) m group by lvl"""
 
 
-def _pick_time(fn, table, ts, an, cond, join=""):
-    """เวลาแรก (min) / สุดท้าย (max) ตามเงื่อนไข จากรายการที่ผูก VN และที่ย้ายไปผูก AN ตอน Admit"""
-    return [f"(select {fn}({ts}) from {table} x {join} where x.{c} = b.{k} and {ts} {cond})"
-            for c, k in (("vn", "vn"), (an, "an"))]
-
-
-#: กัน MariaDB ยุบ subquery รวมกับชั้นนอก (จะค้นเวลาพบแพทย์ / ผลตรวจซ้ำทุกจุดที่อ้างถึง จนเกิน 60 วิ)
-#: ดึงทีละเดือน จำนวนแถวจึงไม่มีทางถึงเพดานนี้
-_ONCE = "limit 99999"
+#: กัน MariaDB ยุบ subquery รวมกับชั้นนอก
+_ONCE = queries.ONCE
 
 
 def _policy_sql(d1, d2, shift):
-    """20-70-30 ตามนโยบายกระทรวง ปี 2570 — รวมต่อเดือน ระดับ และ Admit หรือไม่"""
-    first = "between t0 and td"
-    doc = [f"if(t_s5 {first}, t_s5, null)",
-           *_pick_time("min", "lab_head", "timestamp(order_date, order_time)", "vn", first),
-           *_pick_time("min", "xray_report", "timestamp(request_date, request_time)", "an", first),
-           *_pick_time("min", "opitemrece", "timestamp(rxdate, rxtime)", "an", first,
-                       "join drugitems g using (icode)")]
-    res = [*_pick_time("max", "lab_head", "timestamp(report_date, report_time)", "vn", "<= te"),
-           *_pick_time("max", "xray_report", "timestamp(examined_date, examined_time)", "an", "<= te")]
-    sums = ", ".join(f"sum({k} between 0 and {mx}) {k}_n, sum({k} between 0 and {t}) {k}_ok, "
-                     f"sum(if({k} between 0 and {mx}, {k}, 0)) {k}_s" for k, t, mx, _ in POLICY)
-    target = ", ".join(str(queries.D2D_TARGET[lv]) for lv in range(1, 6))
+    """20-70-30 ตามนโยบายกระทรวง ปี 2570 — 1 แถวต่อ visit: วินาทีจากมาถึงถึงได้ผลครบ (res) และออกจาก ER (t_out)"""
+    res = [*queries.pick_time("max", "lab_head", "timestamp(report_date, report_time)", "vn", "<= te"),
+           *queries.pick_time("max", "xray_report", "timestamp(examined_date, examined_time)", "an", "<= te")]
     return f"""
-      select ym, lvl, flag = 'A' adm, count(*) n, {sums}, sum(p20 between 0 and elt(lvl, {target})) doc_ok,
-        sum(t_s5 between t0 and td) s5_n
+      select vn, ym, lvl, flag = 'A' adm, timestampdiff(second, t0, t_exit) t_out,
+        timestampdiff(second, t0, nullif(res, t0)) res
       from (
-        select c.*, {_mins('t0', 'doc')} p20, {_mins('doc', 'res')} p70,
-          {_mins('res', 't_exit')} p30, {_mins('t0', 't_exit')} p120
+        select b.*, greatest({", ".join(f"ifnull({x}, t0)" for x in res)}) res
         from (
-          select b.*, nullif(least({", ".join(f"ifnull({x}, tz)" for x in doc)}), tz) doc,
-            nullif(greatest({", ".join(f"ifnull({x}, t0)" for x in res)}), t0) res
+          select a.*, ifnull(t_exit, t0 + interval 1 day) te
           from (
-            select a.*, t0 + interval 9 day tz, ifnull(t_exit, t0 + interval 1 day) te,
-              least(t0 + interval {queries.D2D_MAX} minute, ifnull(t_admit, t0 + interval 1 day)) td
-            from (
-              select date_format(vstdate, '%%Y-%%m') ym, v.* from {_visits(d1, d2, shift, policy=True)} v {_ONCE}
-            ) a {_ONCE}
-          ) b {_ONCE}
-        ) c
-      ) m group by ym, lvl, adm"""
+            select date_format(vstdate, '%%Y-%%m') ym, v.* from {_visits(d1, d2, shift, policy=True)} v {_ONCE}
+          ) a {_ONCE}
+        ) b {_ONCE}
+      ) c"""
+
+
+def _policy_rows(visits, waits):
+    """รวม visit ต่อเดือน × ระดับ × Admit หรือไม่ · waits = queries.doctor_times"""
+    out = {}
+    sec = lambda v: None if v is None or v == "" else num(v)
+    for r in visits:
+        lvl, adm = _level(r["lvl"]), int(num(r["adm"]))
+        g = out.setdefault((r["ym"], lvl, adm), {
+            "ym": r["ym"], "lvl": lvl, "adm": adm, "n": 0, "doc_ok": 0, "s5_n": 0,
+            **{f"{k}_{x}": 0 for k, *_ in POLICY for x in ("n", "ok", "s")}})
+        w = waits.get(str(r["vn"])) or {"sec": None, "src": ()}
+        doc, res, end = w["sec"], sec(r["res"]), sec(r["t_out"])
+        g["n"] += 1
+        g["s5_n"] += "st" in w["src"]
+        g["doc_ok"] += doc is not None and doc <= queries.D2D_TARGET.get(lvl, -1) * 60
+        for (k, target, mx, _), (a, b) in zip(POLICY, ((0, doc), (doc, res), (res, end), (0, end))):
+            if a is not None and b is not None and 0 <= b - a <= mx * 60:
+                g[f"{k}_n"] += 1
+                g[f"{k}_ok"] += b - a <= target * 60
+                g[f"{k}_s"] += (b - a) / 60
+    return list(out.values())
+
+
+def _fetch_policy(d1, d2, shift):
+    return _policy_rows(fetch(_policy_sql(d1, d2, shift), P), queries.doctor_times(d1, d2, shift))
 
 
 def _refer_sql(d1, d2, shift):
@@ -436,22 +439,13 @@ def _advice(r):
     return {"items": out, "goal": GOAL_PCT, "time": sp["p120"], "doc": r["policy"]["doc"]}
 
 
-def _month_spans(d1, d2):
-    """แบ่งช่วงวันที่เป็นรายเดือน — ทั้งปีงบในคำสั่งเดียวเกิน ER_DB_TIMEOUT (60 วิ)"""
-    a, end, out = date.fromisoformat(d1), date.fromisoformat(d2), []
-    while a <= end:
-        b = min((a.replace(day=1) + timedelta(days=31)).replace(day=1) - timedelta(days=1), end)
-        out.append((a.isoformat(), b.isoformat()))
-        a = b + timedelta(days=1)
-    return out
-
-
 def _load(d1, d2, shift):
     """แถวรวมต่อเดือน × ระดับ (core, orders, policy) และต่อโรค × ระดับ (refer) — ทุกระดับ จึงเปลี่ยนตัวเลือกระดับได้โดยไม่ต้องถามฐานใหม่"""
-    spans = _month_spans(d1, d2)
+    spans = queries.month_spans(d1, d2)
     with ThreadPoolExecutor(max_workers=3) as ex:
-        jobs = [[ex.submit(fetch, make(a, b, shift), P) for a, b in spans]
-                for make in (_core_sql, _orders_sql, _policy_sql, _refer_sql)]
+        get = lambda make: lambda a, b: fetch(make(a, b, shift), P)
+        jobs = [[ex.submit(f, a, b) for a, b in spans]
+                for f in (get(_core_sql), get(_orders_sql), lambda a, b: _fetch_policy(a, b, shift), get(_refer_sql))]
         return tuple([r for f in fs for r in f.result()] for fs in jobs)
 
 

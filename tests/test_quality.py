@@ -53,12 +53,13 @@ def web(fake_db, monkeypatch):
         ym = re.search(r"between '(\d{4}-\d\d)", sql)[1]
         if "r4_s" in sql:
             return REFER if ym == "2026-11" else []
-        if "p120" in sql:
+        if "t_out" in sql:
             return [r for r in POLICY if r["ym"] == ym]
         if "group by ym" in sql:
             return [r for r in CORE if r["ym"] == ym]
         return ORDERS if ym == "2026-10" else []
     monkeypatch.setattr(q, "fetch", fetch)
+    monkeypatch.setattr(q, "_policy_rows", lambda rows, waits: rows)     # แถวตัวอย่างรวมยอดแล้ว
     return app_mod.app.test_client()
 
 
@@ -73,10 +74,10 @@ def test_totals_are_weighted_not_average_of_averages(web):
 
 
 def test_range_is_split_by_month_without_gap_or_overlap():
-    assert q._month_spans("2026-01-31", "2026-03-02") == [
+    assert q.queries.month_spans("2026-01-31", "2026-03-02") == [
         ("2026-01-31", "2026-01-31"), ("2026-02-01", "2026-02-28"), ("2026-03-01", "2026-03-02")]
-    assert q._month_spans("2026-12-05", "2026-12-05") == [("2026-12-05", "2026-12-05")]
-    assert len(q._month_spans("2025-10-01", "2026-09-30")) == 12
+    assert q.queries.month_spans("2026-12-05", "2026-12-05") == [("2026-12-05", "2026-12-05")]
+    assert len(q.queries.month_spans("2025-10-01", "2026-09-30")) == 12
 
 
 def test_nothing_measurable_is_none_not_zero(web):
@@ -93,7 +94,8 @@ def test_notes_warn_about_weak_data(web):
 
 @pytest.mark.parametrize("shift", ["all", "C"])
 def test_sql_binds_and_fits_ssh_mode(shift):
-    for make in (q._core_sql, q._orders_sql, q._policy_sql, q._refer_sql):
+    doctor = lambda d1, d2, s: q.queries.doctor_sql(q._where(d1, d2, s))
+    for make in (q._core_sql, q._orders_sql, q._policy_sql, q._refer_sql, doctor):
         sql = " ".join(db._bind(make(D1, D2, shift), q.P).split())
         assert len(sql) < 3900 and "--" not in sql and "%(" not in sql
         assert ("08:01:00" in sql) == (shift == "C")
@@ -143,9 +145,28 @@ def test_changing_level_does_not_query_again(web, monkeypatch):
 
 
 def test_policy_targets_match_dashboard():
-    sql = q._policy_sql(D1, D2, "all")
-    assert "elt(lvl, 5, 10, 30, 60, 120)" in sql and list(q.queries.D2D_TARGET) == [1, 2, 3, 4, 5]
-    assert sql.count(q._ONCE) == 3                                         # เอาออกแล้วคำสั่งช้าเกิน 60 วิ
+    v = [{"vn": str(i), "ym": "2026-10", "lvl": lv, "adm": 0, "res": None, "t_out": None} for i, lv in enumerate((1, 2, 3, 4, 5, None))]
+    on = {str(i): {"sec": m * 60, "src": {"st"}} for i, m in enumerate((5, 10, 30, 60, 120, 1))}
+    late = {k: {**w, "sec": w["sec"] + 1} for k, w in on.items()}
+    assert sum(r["doc_ok"] for r in q._policy_rows(v, on)) == 5            # ไม่ระบุระดับ = ไม่มีเกณฑ์ให้เทียบ
+    assert sum(r["doc_ok"] for r in q._policy_rows(v, late)) == 0
+
+
+def test_heavy_subqueries_stay_materialised():
+    assert q._policy_sql(D1, D2, "all").count(q._ONCE) == 3                # เอาออกแล้วคำสั่งช้าเกิน 60 วิ
+    assert q.queries.doctor_sql("").count(q._ONCE) == 2
+
+
+def test_policy_rows_spans_and_limits():
+    v = {"vn": 7, "ym": "2026-10", "lvl": "2", "adm": "1", "res": "4800", "t_out": "6600"}     # str = โหมด ssh
+    r, = q._policy_rows([v], {"7": {"sec": 600, "src": {"hpi"}}})
+    assert (r["lvl"], r["adm"], r["n"], r["s5_n"], r["doc_ok"]) == (2, 1, 1, 0, 1)
+    assert [(r[f"{k}_n"], r[f"{k}_ok"], r[f"{k}_s"]) for k in ("p20", "p70", "p30", "p120")] == [
+        (1, 1, 10), (1, 1, 70), (1, 1, 30), (1, 1, 110)]
+    r, = q._policy_rows([{**v, "res": 300}], {"7": {"sec": 600, "src": {"st"}}})               # ผลก่อนพบแพทย์ = ไม่นำมาคิด
+    assert r["p70_n"] == 0 and r["p30_n"] == 1
+    r, = q._policy_rows([v], {})
+    assert r["n"] == 1 and r["p20_n"] == r["p70_n"] == 0 and r["p120_n"] == 1
 
 
 def test_last_year_handles_leap_day():
