@@ -247,18 +247,15 @@ def _times(b):
 
 
 def _d2d(a):
-    """แต่ละแหล่งของเวลาพบแพทย์มีข้อมูลกี่ % ของ visit ER (ภายใน D2D_MAX นาทีหลังเข้า ER)"""
-    src = queries._SOURCES
-    r = fetch_one(f"""
-        select count(*) n, sum(({src[0]}) is not null) st, sum({src[1]} is not null) lab,
-          sum({src[2]} is not null) xray, sum({src[3]} is not null) rx,
-          sum({queries._HPI_LIKE}) hpi, sum(({queries.D2D}) is not null) any_src
-        {queries.FROM_ST} left join opdscreen sc on sc.vn = e.vn {W}""", a) or {}
-    n = num(r.get("n"))
+    """แต่ละแหล่งของเวลาพบแพทย์มีข้อมูลกี่ % ของ visit ER (ภายใน D2D_MAX นาทีหลังเปิด visit) — สูตรเดียวกับหน้าแดชบอร์ด"""
+    src = [w["src"] for w in map(queries.doctor_wait, fetch(queries.doctor_sql(W), a))]
+    n = len(src)
+    r = {k: sum(k in s for s in src) for k in ("st", "lab", "xray", "rx", "hpi")}
+    r["any_src"] = sum(bool(s) for s in src)
     labels = [("st", f"กดเริ่มตรวจ (service_time.{queries.ST_DOCTOR})"), ("lab", "สั่ง Lab (lab_head)"),
               ("xray", "สั่ง X-ray (xray_report)"), ("rx", "สั่งยา (opitemrece)"),
-              ("hpi", "บันทึกพยาบาลใน HPI ที่มีคำว่า แพทย์ / consult (ประมาณ)"),
-              ("any_src", "รวมทุกแหล่ง (ไม่รวม HPI)")]
+              ("hpi", "เวลาที่พยาบาลจดใน HPI คู่กับคำว่า แพทย์ / consult"),
+              ("any_src", "รวมทุกแหล่ง")]
     return {"n": n, "rows": [{"key": k, "label": l, "n": num(r.get(k)), "pct": queries._pct(num(r.get(k)), n)}
                              for k, l in labels]}
 

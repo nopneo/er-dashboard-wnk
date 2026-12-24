@@ -3,6 +3,7 @@
 from datetime import date
 from io import BytesIO
 
+import re
 import pytest
 from openpyxl import load_workbook
 
@@ -30,7 +31,7 @@ def test_triage_splits_case_types_per_level_and_in_total(monkeypatch):
 
 def test_case_type_uses_same_rules_as_block_5(fake_db):
     queries.build(D1, D2, "all")
-    sql = " ".join(next(b for _, _, b in fake_db if "ct," in b or " ct " in b).split())
+    sql = " ".join(next(b for _, _, b in fake_db if re.search(r"\bct\b", b)).split())
     assert "then 'svc'" in sql and "like 'V%'" in sql and "regexp '^[ST]'" in sql
     assert sql.index("then 'svc'") < sql.index("then 'traf'") < sql.index("then 'tr'")     # รับบริการก่อน จราจรก่อน trauma ทั่วไป
 

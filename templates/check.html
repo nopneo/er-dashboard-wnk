@@ -134,12 +134,12 @@
     <header><span class="no">9</span><span class="t">แหล่งเวลาพบแพทย์ (Door-to-Doctor)</span></header>
     {% if c.d2d.error %}<p class="ck-note">อ่านไม่ได้ ({{ c.d2d.error }})</p>{% else %}
     <div class="ck-tw"><table class="t ck">
-      <tr><th>แหล่ง</th><th>visit ที่มีเวลาภายใน {{ q.D2D_MAX }} นาทีหลังเข้า ER</th><th>%</th></tr>
+      <tr><th>แหล่ง</th><th>visit ที่มีเวลาภายใน {{ q.D2D_MAX }} นาทีหลังเปิด visit</th><th>%</th></tr>
       {% for r in c.d2d.rows %}
       <tr><td class="l">{{ r.label }}</td><td>{{ '{:,}'.format(r.n) }}</td><td>{{ r.pct }}%</td></tr>
       {% endfor %}
     </table></div>
-    <p class="ck-note">แดชบอร์ดใช้เวลาที่เร็วที่สุดของทุกแหล่ง · ไม่มีแหล่งใดเลย = ไม่นับในค่าเฉลี่ยเวลาพบแพทย์</p>
+    <p class="ck-note">แดชบอร์ดและหน้า ER คุณภาพ (หัวข้อ 1–2) ใช้เวลาที่เร็วที่สุดของทุกแหล่ง · ไม่มีแหล่งใดเลย = ไม่นับในค่าเฉลี่ยเวลาพบแพทย์</p>
     {% endif %}
     {% if c.st_cols %}
     <h3 class="ck-h3">คอลัมน์เวลาใน service_time ของ visit ER</h3>
