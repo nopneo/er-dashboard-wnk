@@ -341,11 +341,11 @@
   {% endif %}
 
   <section class="block">
-    <header><span class="no">?</span><span class="t">ทำไมไม่ตรงกับหน้าแดชบอร์ด</span></header>
-    <p class="ck-note">หน้านี้ใช้สูตรของชุดรายงาน “งาน ER คุณภาพ” เพื่อให้เทียบกับ K-Chart ได้ จึงนับต่างจากแดชบอร์ดโดยตั้งใจ (ชุดนโยบายกระทรวงใช้ผู้ป่วยและเวลาเริ่มเดียวกันนี้ ต่างที่จุดจับเวลา)</p>
+    <header><span class="no">?</span><span class="t">ทำไมบางตัวเลขไม่ตรงกับหน้าแดชบอร์ด</span></header>
+    <p class="ck-note"><b>เวลารอพบแพทย์ (หัวข้อ 1–2) ใช้สูตรเดียวกับแดชบอร์ด</b> ต่างแค่ผู้ป่วยที่นับ · ส่วนอื่นใช้สูตรของชุดรายงาน “งาน ER คุณภาพ” เพื่อให้เทียบกับ K-Chart ได้ จึงต่างจากแดชบอร์ดโดยตั้งใจ</p>
     <div class="ck-tw"><table class="t ck">
       <tr><th>เรื่อง</th><th>หน้านี้</th><th>แดชบอร์ด</th></tr>
-      <tr><td class="l">เริ่มจับเวลา</td><td>เปิด visit</td><td>เข้า ER</td></tr>
+      <tr><td class="l">เริ่มจับเวลา</td><td>เปิด visit</td><td>รอพบแพทย์ = เปิด visit · เวลาถึง Admit / ส่งต่อ = เข้า ER</td></tr>
       <tr><td class="l">ผู้ป่วยที่นับ</td><td>ทุก visit ER{% if shift != 'all' %} ที่มีเวลาเข้า ER (เพราะเลือกเวร){% endif %}</td><td>เฉพาะที่คัดกรองแล้ว</td></tr>
       <tr><td class="l">การจำหน่าย</td><td>ช่อง <code>er_flag</code> — ปฏิเสธการรักษา / หนีกลับ อาจนับเป็นกลับบ้าน</td><td>แยกตามรหัสจำหน่าย</td></tr>
       <tr><td class="l">เวลาออกจาก ER</td><td><code>leave_datetime</code> ถ้าไม่มีใช้เวลาห้องยา (<code>{{ pharmacy_col }}</code>) / Admit / ออกใบส่งต่อ</td><td>Admit / ส่งต่อ เท่านั้น</td></tr>
