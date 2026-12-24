@@ -24,21 +24,23 @@ def md5(password):
 
 
 def check(username, password, fetch_one):
-    """True เมื่อรหัสตรงกับ opduser ของ username นี้และบัญชีไม่ถูกปิด · ต่อ HOSxP ไม่ได้ = False
+    """ชื่อตามที่เก็บใน HOSxP เมื่อรหัสตรงและบัญชีไม่ถูกปิด · ไม่ผ่าน/ต่อ HOSxP ไม่ได้ = None
+    ผู้เรียกต้องใช้ชื่อที่คืนไปเป็นตัวตน ไม่ใช่ชื่อที่พิมพ์
 
     fetch_one(sql, args) -> dict ของแถวแรก (ว่าง = ไม่พบ) — ใช้ตัวต่อฐานของแอปเอง"""
     if not username or not password or len(username) > 64 or len(password) > 128:
-        return False
+        return None
     given = md5(password)
     try:
         row = fetch_one(SQL, (username,)) or {}
     except Exception as e:  # noqa: BLE001  HOSxP ล่ม/ไม่มีสิทธิ์ → ใช้รหัสของแอปแทน
         log.warning("HOSxP login check failed: %s", type(e).__name__)
-        return False
+        return None
     stored = str(row.get("h") or "").strip().lower()
-    # loginname ต้องตรงทุกตัวอักษร (ฐาน HOSxP เทียบแบบไม่สนตัวพิมพ์: "admin" จะไปเจอบัญชี "ADMIN" ของคนอื่น)
-    same = str(row.get("u") or "") == username
+    # พิมพ์ตัวเล็ก/ใหญ่ต่างกันได้ แต่ตัวตนคือชื่อที่เก็บใน HOSxP เสมอ: พิมพ์ "admin" แล้วเจอ "ADMIN" = เข้าเป็น "ADMIN" ไม่ใช่ admin ของแอป
+    name = str(row.get("u") or "")
+    same = name.lower() == username.lower()
     if not stored or not same or str(row.get("d") or "").strip().upper() in DISABLED:
         hmac.compare_digest(given, "0" * 32)
-        return False
-    return hmac.compare_digest(given, stored)
+        return None
+    return name if hmac.compare_digest(given, stored) else None

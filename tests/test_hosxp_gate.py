@@ -84,7 +84,7 @@ def test_hosxp_login_then_np_passcode_keeps_both(hx, caplog):
     assert "user=nurse1" in caplog.text
 
 
-@pytest.mark.parametrize("user, pw", [("nurse1", "wrong"), ("old", HPW), ("admin", HPW), ("nobody", HPW)])
+@pytest.mark.parametrize("user, pw", [("nurse1", "wrong"), ("old", HPW), ("nobody", HPW)])
 def test_refused(hx, user, pw):
     c = app_mod.app.test_client()
     assert _login(c, user, pw).status_code == 200
@@ -157,3 +157,20 @@ def test_login_events_reach_login_notify(hx, monkeypatch, tmp_path):
     _login_from(c, "192.168.70.8", "nurse1", HPW)
     assert "192.168.70.9" in sent[0] and "mypassword99" not in sent[0] and "my***(12 ตัว)" in sent[0]
     assert "ผู้ดูแลเข้าระบบ" in sent[-1] and "192.168.70.8" in sent[-1]
+
+
+def test_any_letter_case_logs_in_as_hosxp_name(hx):
+    c = app_mod.app.test_client()
+    assert _login(c, "NURSE1", HPW).status_code == 302
+    with c.session_transaction() as s:
+        assert s["hx_user"] == "nurse1"                    # ตัวตนตาม HOSxP ไม่ใช่ตามที่พิมพ์
+    c2 = app_mod.app.test_client()
+    _login(c2, "admin", HPW)
+    with c2.session_transaction() as s:
+        assert s["hx_user"] == "ADMIN"                     # ไม่กลายเป็น admin
+
+
+def test_letter_case_does_not_reset_failure_limit(hx):
+    for u in ("nurse1", "Nurse1", "NURSE1", "nURSE1", "nuRSE1"):
+        _login(app_mod.app.test_client(), u, "wrong")
+    assert _login(app_mod.app.test_client(), "nurse1", HPW).status_code == 429

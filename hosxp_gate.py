@@ -142,13 +142,13 @@ def _login():
             error, status = "หน้านี้หมดอายุ กรุณาลองใหม่", 400
         elif _throttled(keys):
             error, status = f"ใส่รหัสผิดหลายครั้งเกินไป ลองใหม่ในอีก {WINDOW_S // 60} นาที", 429
-        elif hosxp_auth.check(username, password, cfg["fetch_one"]):
+        elif name := hosxp_auth.check(username, password, cfg["fetch_one"]):   # ชื่อตาม HOSxP ไม่ใช่ตามที่พิมพ์
             session.clear()
             session.permanent = True
-            session["hx_user"] = username
+            session["hx_user"] = name
             session["hx_exp"] = time.time() + SESSION_HOURS * 3600
-            log.info("login (HOSxP) user=%s ip=%s", username, _ip())
-            _event("ok", username)
+            log.info("login (HOSxP) user=%s ip=%s", name, _ip())
+            _event("ok", name)
             return redirect(_safe_next(nxt) or home)
         else:
             _fail(keys)
